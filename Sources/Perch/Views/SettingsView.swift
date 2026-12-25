@@ -287,7 +287,7 @@ struct SettingsView: View {
         } header: {
             Text("Updates")
         } footer: {
-            Footnote("\(Brand.name) looks for a new version about once a day. Updates are signed; \(Brand.name) installs only ones it can verify, using the same installer you used.")
+            Footnote("Updates come from the original \(Brand.name). Installing one replaces this version, including the Privacy page. When on, \(Brand.name) looks for a new version about once a day. Updates are signed; \(Brand.name) installs only ones it can verify, using the same installer you used.")
         }
         if !reports.pending.isEmpty {
             Section {
@@ -1282,6 +1282,16 @@ Footnote("Click an item to select it, ⌘-click to add more, ⇧-click for a ran
             Text("Show on the island")
         } footer: {
             Footnote("Each appears briefly beside the camera, then folds away. The unlock and lock animations live in Lock & Unlock.")
+        }
+        Section {
+            Toggle("Privacy page and hover line", isOn: $prefs.privacyPage)
+            Toggle("Mark microphone, camera and screen use on the closed island", isOn: $prefs.privacyMark)
+            Toggle("Keep the mark while the screen is shared or recorded", isOn: $prefs.privacyWhileSharing)
+                .disabled(!prefs.privacyMark)
+        } header: {
+            Text("Privacy")
+        } footer: {
+            Footnote("While you share your screen, people watching can see the mark too. macOS doesn't tell apps who is using the camera or recording the screen, only that someone is. Nothing \(Brand.name) sees here is saved or sent.")
         }
         Section {
             Toggle("Step aside while an app is full screen", isOn: $prefs.quietInFullScreen)

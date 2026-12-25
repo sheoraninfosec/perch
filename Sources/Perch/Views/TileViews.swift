@@ -35,14 +35,14 @@ struct TileView: View {
     /// scale to fit, so nothing is ever cropped or squashed.
     static func adapts(_ tile: Tile) -> Bool {
         switch tile {
-        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals,
+        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy,
              .clock, .battery, .rings, .media, .shelf: return true
         default: return false
         }
     }
 
     var body: some View {
-        let natural = CGSize(width: IslandLayout.width(of: tile, customs: prefs.customWidgets), height: tile == .vitals ? VitalsTile.size.height : 132)
+        let natural = CGSize(width: IslandLayout.width(of: tile, customs: prefs.customWidgets), height: Item.tile(tile).baseSize(customs: prefs.customWidgets).height)
         if let size, size != natural {
             if Self.adapts(tile) {
                 content.frame(width: size.width, height: size.height, alignment: .top)
@@ -75,6 +75,7 @@ struct TileView: View {
             case .storage: StorageTile()
             case .health: HealthTile()
             case .vitals: VitalsTile()
+            case .privacy: PrivacyTile()
             case .custom(let id):
                 if let widget = prefs.customWidgets.first(where: { $0.id == id }) {
                     CustomTile(widget: widget)

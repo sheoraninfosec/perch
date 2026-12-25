@@ -40,6 +40,7 @@ enum Item: Hashable, Codable {
         case .part(.trackInfo): return CGSize(width: 210, height: 30)
         case .part(let p): return CGSize(width: PartPlugin.info(for: p, customs: customs).width, height: 22)
         case .tile(.vitals): return VitalsTile.size
+        case .tile(.privacy): return PrivacyTile.size
         case .tile(let t): return CGSize(width: IslandLayout.width(of: t, customs: customs), height: 132)
         }
     }
@@ -333,6 +334,45 @@ enum CanvasGeometry {
         return IslandCanvas(placements: [Placement(item: .tile(.vitals), x: 0, y: barHeight + 6 + size.height / 2,
                                                    w: size.width, h: size.height)])
     }
+
+    /// The Privacy page, laid out like Vitals.
+    static func privacyPage() -> IslandCanvas {
+        let size = PrivacyTile.size
+        return IslandCanvas(placements: [Placement(item: .tile(.privacy), x: 0, y: barHeight + 6 + size.height / 2,
+                                                   w: size.width, h: size.height)])
+    }
+
+    /// `canvas` with the privacy line centred under everything already on it.
+    static func addingPrivacyLine(to canvas: IslandCanvas, customs: [CustomWidget]) -> IslandCanvas {
+        guard !canvas.contains(.part(.privacyLine)) else { return canvas }
+        let line = Item.part(.privacyLine)
+        let bottom = canvas.placements.map { $0.frame(customs: customs).maxY }.max() ?? barHeight
+        var copy = canvas
+        copy.placements.append(Placement(item: line, x: 0,
+                                         y: max(bottom, barHeight) + 4 + line.baseSize(customs: customs).height / 2))
+        return copy
+    }
+
+    /// The resting items plus the privacy mark, just outside whatever is on the right wing.
+    /// Worked out live rather than stored in the layout: its place depends on what else is
+    /// showing, and a fixed one would hold the island wide open around a gap.
+    static func addingPrivacyMark(to items: [Placement], notch: CGSize, physical: Bool, customs: [CustomWidget]) -> [Placement] {
+        let mark = Item.part(.privacyMark)
+        guard !items.contains(where: { $0.item == mark }) else { return items }
+        let width = mark.baseSize(customs: customs).width
+        let y = bar(notch) / 2
+        if items.isEmpty, !physical {
+            // Without a notch the bare island shows the time; keep it beside the mark.
+            return [Placement(id: clockID, item: .part(.clock), x: -27, y: y),
+                    Placement(id: markID, item: mark, x: 29, y: y)]
+        }
+        let start = physical ? notch.width / 2 + cameraClearance + 4 : 0
+        let edge = items.map { $0.frame(customs: customs) }.filter { $0.minY < bar(notch) }.map(\.maxX).max() ?? start
+        return items + [Placement(id: markID, item: mark, x: max(edge + itemSpacing, start) + width / 2, y: y)]
+    }
+    // Fixed, so the mark stays the same view while the island redraws around it.
+    private static let markID = UUID()
+    private static let clockID = UUID()
 
     /// Control Center, notch-sized: three sliders stacked under the camera, a row of
     /// round toggles beneath them.

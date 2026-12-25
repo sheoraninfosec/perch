@@ -53,6 +53,7 @@ final class NotchController: NSObject {
         observeUpdates()
         quietWatch.onChange = { [weak self] in self?.applyQuiet() }
         quietWatch.start()
+        PrivacyMonitor.shared.start()
         ClipboardStore.shared.start()
         applyQuiet()
         offerCrashReport()
@@ -63,6 +64,7 @@ final class NotchController: NSObject {
 
     func stop() {
         quietWatch.stop()
+        PrivacyMonitor.shared.stop()
         keyTap.stop()
         powerService.stop()
         deviceService.stop()
@@ -248,6 +250,9 @@ final class NotchController: NSObject {
             "brightnessHUD": ("Brightness HUD", onOff(prefs.replaceBrightnessHUD)),
             "batteryAlerts": ("Battery alerts", onOff(prefs.batteryAlerts)),
             "bluetoothAlerts": ("Bluetooth alerts", onOff(prefs.bluetoothAlerts)),
+            "privacyPage": ("Privacy page", onOff(prefs.privacyPage)),
+            "privacyMark": ("Privacy mark", onOff(prefs.privacyMark)),
+            "privacyWhileSharing": ("Mark while sharing", onOff(prefs.privacyWhileSharing)),
             "focusAlerts": ("Focus alerts", onOff(prefs.focusAlerts)),
             "idle": ("Unlock animation", onOff(prefs.idlePresence)),
             "lockMoment": ("Lock animation", onOff(prefs.lockMoment)),
@@ -874,7 +879,11 @@ final class NotchController: NSObject {
     func gesture(_ kind: GestureKind, on island: Island?) {
         // A stepped-aside island ignores hovers and gestures; keys and voice still work.
         // Unless you've called it back by reaching for the top edge.
-        if let state = (island ?? activeIsland)?.state, state.quiet != nil, !state.summoned { return }
+        if let state = (island ?? activeIsland)?.state, state.quiet != nil, !state.summoned {
+            // Showing only the privacy mark: resting on it still says what's in use, nothing more.
+            if state.privacyOnly, kind == .hover { perform(.peek, on: island ?? activeIsland, source: kind.rawValue) }
+            return
+        }
         let action = prefs.action(for: kind)
         (island ?? activeIsland)?.state.log("gesture \(kind.rawValue) -> \(action.rawValue)")
         guard action != .none else { return }
@@ -966,6 +975,10 @@ final class NotchController: NSObject {
             lockWithMoment(); return "Locking."
         case .voiceCommand:
             voice.toggle()
+        case .showPrivacy:
+            // The page can be removed or moved in Edit Island; without it, open the island as it is.
+            if let page = prefs.design.pageIndex(containing: .tile(.privacy)) { state?.page = page }
+            withAnimation(.island) { state?.mode = .expanded }
         case .editIsland:
             editIsland()
         case .openSettings:

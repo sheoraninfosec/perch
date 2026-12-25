@@ -232,6 +232,33 @@ final class Preferences: ObservableObject {
             design.pages.removeAll { $0.contains(.tile(.vitals)) }
         }
     }
+
+    // MARK: Privacy
+    /// The Privacy page, and the line that goes with it when you hover.
+    @Published var privacyPage: Bool { didSet { d.set(privacyPage, forKey: "privacyPage"); applyPrivacyPage() } }
+    /// Icons on the closed island while the microphone, camera or screen is in use.
+    @Published var privacyMark: Bool { didSet { d.set(privacyMark, forKey: "privacyMark") } }
+    /// Keep that mark while the rest of the island steps aside for screen sharing.
+    @Published var privacyWhileSharing: Bool { didSet { d.set(privacyWhileSharing, forKey: "privacyWhileSharing") } }
+
+    /// Adds the page and the hover lines, or takes them all away, to match the switch.
+    private func applyPrivacyPage() {
+        var copy = design
+        if privacyPage {
+            if copy.pageIndex(containing: .tile(.privacy)) == nil { copy.pages.append(CanvasGeometry.privacyPage()) }
+            copy.hover = CanvasGeometry.addingPrivacyLine(to: copy.hover, customs: customWidgets)
+            // An emptied music Glance means "use the ordinary one"; adding to it would bring it back.
+            if !copy.hoverMusic.placements.isEmpty {
+                copy.hoverMusic = CanvasGeometry.addingPrivacyLine(to: copy.hoverMusic, customs: customWidgets)
+            }
+        } else {
+            copy.pages.removeAll { $0.contains(.tile(.privacy)) }
+            copy.hover.placements.removeAll { $0.item == .part(.privacyLine) }
+            copy.hoverMusic.placements.removeAll { $0.item == .part(.privacyLine) }
+        }
+        if copy != design { design = copy }
+    }
+
     /// Seconds the island stays open after the pointer leaves, for the things listed in `lingerItems`.
     @Published var lingerTime: Double { didSet { d.set(lingerTime, forKey: "lingerTime") } }
     /// Pages holding any of these (item tokens, or "controls" for the Controls panel)
@@ -388,6 +415,9 @@ final class Preferences: ObservableObject {
         vitalsHistoryDays = d.object(forKey: "vitalsHistoryDays") == nil ? 7 : d.integer(forKey: "vitalsHistoryDays")
         vitalsRestartFirst = d.object(forKey: "vitalsRestartFirst") == nil ? true : d.bool(forKey: "vitalsRestartFirst")
         vitalsAllowForceQuit = d.object(forKey: "vitalsAllowForceQuit") == nil ? true : d.bool(forKey: "vitalsAllowForceQuit")
+        privacyPage = d.object(forKey: "privacyPage") == nil ? true : d.bool(forKey: "privacyPage")
+        privacyMark = d.object(forKey: "privacyMark") == nil ? true : d.bool(forKey: "privacyMark")
+        privacyWhileSharing = d.object(forKey: "privacyWhileSharing") == nil ? true : d.bool(forKey: "privacyWhileSharing")
         lingerTime = d.object(forKey: "lingerTime") == nil ? 2 : d.double(forKey: "lingerTime")
         lingerItems = d.stringArray(forKey: "lingerItems") ?? ["tile:shelf", "controls"]
         voiceHotkey = d.object(forKey: "voiceHotkey") == nil ? true : d.bool(forKey: "voiceHotkey")
@@ -419,6 +449,11 @@ final class Preferences: ObservableObject {
         if d.integer(forKey: "hoverMusicLayout") < 2 {
             design.hoverMusic = CanvasGeometry.defaultHoverMusic()
             d.set(2, forKey: "hoverMusicLayout")
+        }
+        // Privacy arrived the same way as Vitals, plus a line on both Glances: once, for everyone.
+        if !d.bool(forKey: "privacyPageAdded") {
+            if privacyPage { applyPrivacyPage() }
+            d.set(true, forKey: "privacyPageAdded")
         }
     }
 

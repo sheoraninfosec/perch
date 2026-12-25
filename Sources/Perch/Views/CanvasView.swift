@@ -8,12 +8,15 @@ struct LiveContext: Equatable {
     var hasEvent = false
     var hasSuggestion = false
     var hasActivity = false
+    /// The microphone, camera or screen is in use, or a protection went off.
+    var hasPrivacy = false
 
     static func current(prefs: Preferences, media: MediaController, calendar: CalendarService) -> LiveContext {
         LiveContext(showMusic: media.hasTrack && (media.isPlaying || media.pauseLinger || prefs.keepMusicWhenPaused),
                     hasEvent: calendar.accessGranted && !calendar.events.isEmpty,
                     hasSuggestion: prefs.learnFromUsage && UsageStore.shared.suggestion != nil,
-                    hasActivity: ActivityCenter.shared.top != nil)
+                    hasActivity: ActivityCenter.shared.top != nil,
+                    hasPrivacy: PrivacyMonitor.shared.notable)
     }
 
     func isVisible(_ item: Item, customs: [CustomWidget]) -> Bool {
@@ -26,6 +29,7 @@ struct LiveContext: Equatable {
         case .keyboard: return KeyboardBacklight.isAvailable
         case .suggestion: return hasSuggestion
         case .activity: return hasActivity
+        case .privacy: return hasPrivacy
         }
     }
 }
@@ -923,8 +927,8 @@ struct EditIslandView: View {
         var groups: [(String, [Item])] = [
             ("Smart", [.tile(.smartStack), .tile(.rings)] + parts([.liveActivity, .glance, .suggestedApp, .lockGlyph])),
             ("Music", [.tile(.media)] + parts([.trackInfo, .artwork, .playPause, .previous, .next, .visualizer, .title])),
-            ("System", [.tile(.vitals), .tile(.system), .tile(.network), .tile(.speedTest), .tile(.batteryHealth), .tile(.storage), .tile(.battery)]
-                + parts([.deviceBatteries, .batteryGauge, .battery])),
+            ("System", [.tile(.vitals), .tile(.privacy), .tile(.system), .tile(.network), .tile(.speedTest), .tile(.batteryHealth), .tile(.storage), .tile(.battery)]
+                + parts([.privacyLine, .privacyMark, .deviceBatteries, .batteryGauge, .battery])),
             ("Health", [.tile(.health)] + parts([.macRings])),
             ("Time", [.tile(.clock), .tile(.calendar)] + parts([.analogClock, .clock, .date, .calendarIcon, .nextEvent])),
             ("Controls", parts([.brightnessSlider, .volumeSlider, .keyboardSlider, .timerButton, .muteButton, .awakeButton,
@@ -998,6 +1002,7 @@ struct EditIslandView: View {
         case .storage: return "Storage"
         case .health: return "Activity"
         case .vitals: return "Vitals"
+        case .privacy: return "Privacy"
         case .custom(let id): return customs.first { $0.id == id }?.name ?? "Widget"
         }
     }
@@ -1018,6 +1023,7 @@ struct EditIslandView: View {
         case .storage: return "internaldrive.fill"
         case .health: return "heart.fill"
         case .vitals: return "waveform.path.ecg"
+        case .privacy: return "hand.raised.fill"
         case .custom(let id): return customs.first { $0.id == id }?.symbol ?? "square"
         }
     }

@@ -4,6 +4,13 @@ Notable changes to Perch. Versions follow [Semantic Versioning](https://semver.o
 
 ## [Unreleased]
 
+### Added: Privacy
+- **Privacy page, hover line and mark.** Hovering shows what is using the microphone (by app),
+  camera and screen (on or off). The page adds the Mac's protections: FileVault, firewall,
+  Gatekeeper, system integrity, VPN, DNS and more. The closed island shows an icon while
+  something is in use, also while the screen is shared (Settings › Alerts › Privacy).
+- Automatic update checks are off by default in this fork: the feed carries the original app.
+
 ### Changed (6 October)
 - **The whole island is free.** The five week 2 gates are gone; the paid tier is the AI
   layer, **Perch Intelligence** (placeholder capability; nothing checks it yet) (P1-30).

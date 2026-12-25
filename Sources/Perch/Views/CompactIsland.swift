@@ -34,6 +34,10 @@ struct PartView: View {
             LiveActivityPart()
         case .timerButton:
             TimerButtonPart()
+        case .privacyLine:
+            PrivacyLine()
+        case .privacyMark:
+            PrivacyMark()
         case .deviceBatteries:
             DeviceBatteriesPart()
         case .trackInfo:

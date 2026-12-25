@@ -42,6 +42,8 @@ enum FeatureHealth {
             Item(id: "capture", name: "Screen sharing detection",
                  status: QuietWatch.captureCheckAvailable && !simulated("capture")
                     ? .ok : .fallback("Only ⌘⇧5 recordings are noticed")),
+            Item(id: "micapp", name: "Naming the app behind a web page's microphone",
+                 status: PrivacyMonitor.responsibleAppAvailable ? .ok : .fallback("Shows the macOS helper's name instead")),
             Item(id: "keys", name: "Volume and brightness keys",
                  status: MediaKeyTap.hasAccessibility ? .ok : .fallback("Needs Accessibility; the system HUDs stay")),
         ]

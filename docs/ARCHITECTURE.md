@@ -123,6 +123,18 @@ Audio Capture. Accessibility is requested at runtime (media keys, event taps, sy
 | `SACLockScreenImmediate` | Lock now | `pmset displaysleepnow` |
 | `CGWindowListCreateImage` (dlsym) | Debug captures only | Debug only |
 | IOBluetooth battery keys (KVC) | AirPods per-bud battery | Plain "Connected" alert |
+| `CGSIsScreenWatcherPresent` (dlsym) | Screen capture on/off, for Quiet and Privacy | ⌘⇧5 recordings only |
+| `responsibility_get_pid_responsible_for_pid` (dlsym) | Which app a shared WebKit helper's microphone use belongs to | The helper's own name |
+
+### Privacy
+
+`PrivacyMonitor` watches; `PrivacyState.swift` holds the pure types and parsers. Microphone use
+comes from CoreAudio's process objects (per app), camera from CoreMediaIO (on/off only: macOS
+doesn't name the app), screen capture from QuietWatch's timer, and VPN/DNS from the dynamic
+store. Protections come from macOS's own tools at launch, when shown, and every 15 minutes.
+"Can't check" is a separate answer and is never shown as safe. Nothing is written to disk.
+Limits: an app that records system sound through an input stream is listed under Microphone;
+location has no supported live signal; cookies and trackers need a browser extension.
 
 ## 11. Debug tooling
 

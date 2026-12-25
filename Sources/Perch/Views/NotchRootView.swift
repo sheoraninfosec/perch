@@ -23,6 +23,8 @@ struct NotchRootView: View {
 
     @EnvironmentObject var voice: VoiceService
     @EnvironmentObject var center: ActivityCenter
+    /// Changes only when something starts or stops being used, so watching it here is cheap.
+    @ObservedObject private var privacy = PrivacyMonitor.shared
 
     private var live: LiveContext {
         LiveContext.current(prefs: prefs, media: media, calendar: calendar)
@@ -32,7 +34,7 @@ struct NotchRootView: View {
         state.size(prefs: prefs, live: live, isDropTarget: isDropTarget)
     }
 
-    private var resting: [Placement] { state.shown(prefs.design.resting, prefs: prefs, live: live) }
+    private var resting: [Placement] { state.restingShown(prefs: prefs, live: live) }
     private var hoverItems: [Placement] { state.hoverShown(resting: resting, prefs: prefs, live: live) }
     private var controlItems: [Placement] { state.shown(prefs.design.controls, prefs: prefs, live: live) }
     private var pageItems: [Placement] {
@@ -280,7 +282,14 @@ struct NotchRootView: View {
                     .transition(.islandMorph)
             case .activity:
                 if let a = center.top {
-                    ActivityDetailView(activity: a).transition(.islandMorph)
+                    VStack(spacing: 0) {
+                        ActivityDetailView(activity: a)
+                        if prefs.privacyPage {
+                            Spacer(minLength: 0)
+                            PrivacyLine().padding(.horizontal, 22).padding(.bottom, 8)
+                        }
+                    }
+                    .transition(.islandMorph)
                 } else {
                     Color.clear.onAppear { withAnimation(.island) { state.mode = .collapsed } }
                 }

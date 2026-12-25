@@ -11,7 +11,7 @@ enum PerchAction: String, CaseIterable, Codable, Identifiable {
     case brightnessUp, brightnessDown
     case keyboardUp, keyboardDown
     case toggleAwake, toggleDarkMode, lockScreen
-    case voiceCommand, editIsland, openSettings
+    case voiceCommand, showPrivacy, editIsland, openSettings
 
     var id: String { rawValue }
 
@@ -39,6 +39,7 @@ enum PerchAction: String, CaseIterable, Codable, Identifiable {
         case .toggleDarkMode: return "Dark Mode on / off"
         case .lockScreen: return "Lock screen"
         case .voiceCommand: return "Voice command"
+        case .showPrivacy: return "Show Privacy"
         case .editIsland: return "Edit Island"
         case .openSettings: return "\(Brand.name) Settings"
         }
@@ -68,6 +69,7 @@ enum PerchAction: String, CaseIterable, Codable, Identifiable {
         case .toggleDarkMode: return "circle.lefthalf.filled"
         case .lockScreen: return "lock.fill"
         case .voiceCommand: return "waveform"
+        case .showPrivacy: return "hand.raised.fill"
         case .editIsland: return "slider.horizontal.3"
         case .openSettings: return "gearshape.fill"
         }
@@ -75,7 +77,7 @@ enum PerchAction: String, CaseIterable, Codable, Identifiable {
 
     /// Hover can only do gentle things — it must never act just because the pointer
     /// drifted past the menu bar.
-    static let hoverSafe: [PerchAction] = [.none, .peek, .showControls, .openIsland]
+    static let hoverSafe: [PerchAction] = [.none, .peek, .showControls, .openIsland, .showPrivacy]
 }
 
 /// The gestures Perch recognises on the island.

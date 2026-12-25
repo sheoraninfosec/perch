@@ -15,7 +15,7 @@ extension SettingsView.Pane {
         case .vitals: return "memory battery cpu energy performance slow hot fan drain leak sleep awake activity monitor process quit force restart app rules low power"
         case .clock: return "time zone clock face seconds apple time sync"
         case .media: return "music now playing spotify youtube video visualizer volume brightness hud"
-        case .alerts: return "notifications charging bluetooth focus quiet full screen sharing do not disturb"
+        case .alerts: return "notifications charging bluetooth focus quiet full screen sharing do not disturb privacy microphone camera recording firewall vpn"
         case .feedback: return "feedback email bug report contact"
         }
     }
