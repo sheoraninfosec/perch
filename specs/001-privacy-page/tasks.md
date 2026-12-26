@@ -13,7 +13,7 @@ Ticked means the code is written. Anything that needs a Mac is a separate, open 
 - [x] T002 Add signal, finding and parser types in Sources/Perch/Services/PrivacyState.swift
 - [x] T003 Add the monitor in Sources/Perch/Services/PrivacyMonitor.swift
 - [x] T004 [P] Write parser, snapshot and layout tests in Tests/PerchTests/PrivacyTests.swift
-- [ ] T005 Build on a Mac and pass `swift test`, fixing Sources/Perch as needed
+- [x] T005 Build on a Mac and pass `swift test`, fixing Sources/Perch as needed
 
 ## Phase 3: User Story 1 - See what's in use by hovering (P1) 🎯 MVP
 
