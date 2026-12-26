@@ -35,14 +35,15 @@ struct TileView: View {
     /// scale to fit, so nothing is ever cropped or squashed.
     static func adapts(_ tile: Tile) -> Bool {
         switch tile {
-        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy,
-             .clock, .battery, .rings, .media, .shelf: return true
+        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy, .mac, .today, .agents,
+             .clock, .battery, .rings, .media, .shelf,
+             .focus, .meeting, .clipboard: return true
         default: return false
         }
     }
 
     var body: some View {
-        let natural = CGSize(width: IslandLayout.width(of: tile, customs: prefs.customWidgets), height: Item.tile(tile).baseSize(customs: prefs.customWidgets).height)
+        let natural = CGSize(width: IslandLayout.width(of: tile, customs: prefs.customWidgets), height: tile.fixedSize?.height ?? 132)
         if let size, size != natural {
             if Self.adapts(tile) {
                 content.frame(width: size.width, height: size.height, alignment: .top)
@@ -76,6 +77,13 @@ struct TileView: View {
             case .health: HealthTile()
             case .vitals: VitalsTile()
             case .privacy: PrivacyTile()
+            case .mac: MacTile()
+            case .today: TodayTile()
+            case .controls: ControlsPanel()
+            case .agents: AgentsTile()
+            case .focus: FocusTile()
+            case .meeting: MeetingTile()
+            case .clipboard: ClipboardTile()
             case .custom(let id):
                 if let widget = prefs.customWidgets.first(where: { $0.id == id }) {
                     CustomTile(widget: widget)
@@ -235,7 +243,16 @@ extension TimeZone {
 
 struct BatteryTile: View {
     @EnvironmentObject var power: PowerModel
+    @ObservedObject private var vitals = VitalsMonitor.shared
     @Environment(\.tileSize) private var tileSize
+
+    /// How long it lasts, rather than only where it's plugged.
+    private var status: String {
+        if !power.hasBattery { return "Power Adapter" }
+        if power.isCharging { return power.percentage >= 100 ? "Charged" : "Charging" }
+        if let m = vitals.context.minutesLeft, vitals.context.onBattery { return "\(VitalsEngine.format(Double(m) * 60)) left" }
+        return "On Battery"
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -245,9 +262,10 @@ struct BatteryTile: View {
                 .font(.system(size: 20, weight: .semibold))
                 .monospacedDigit()
                 .contentTransition(.numericText())
-            Text(power.isCharging ? "Charging" : (power.hasBattery ? "On Battery" : "Power Adapter"))
+            Text(status)
                 .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(power.isCharging ? IslandColors.green : .primary.opacity(0.5))
+                .foregroundStyle(power.isCharging ? IslandColors.green : (power.percentage <= 20 && power.hasBattery ? IslandColors.red : .primary.opacity(0.5)))
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

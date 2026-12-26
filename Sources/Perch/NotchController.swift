@@ -24,6 +24,9 @@ final class NotchController: NSObject {
     private var pinchAccum: CGFloat = 0
     private var pinchSpent = false
     private var feedbackWindow: NSWindow?
+    private var sendFeedbackWindow: NSWindow?
+    private var sendFeedbackModel: SendFeedbackModel?
+    private let feedbackDelivery = FeedbackDelivery()
 
     private let keyTap = MediaKeyTap()
     private let powerService = PowerService()
@@ -42,6 +45,22 @@ final class NotchController: NSObject {
     // MARK: lifecycle
 
     func start() {
+        PerchLog.shared.start()
+        feedbackDelivery.sweepLeftovers()
+        feedbackDelivery.onLateOutcome = { [weak self] outcome in
+            switch outcome {
+            case .saved(_, let note):
+                // The window is gone, so its "Copy address" button is too: copy the address now.
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(Brand.feedbackEmail, forType: .string)
+                self?.present(Transient(kind: .alert(symbol: "tray.and.arrow.down.fill", title: "Report saved to Downloads",
+                                                     detail: note + " The address is copied.", tint: .yellow), duration: 10))
+            case .failed(let message):
+                self?.present(Transient(kind: .alert(symbol: "exclamationmark.triangle.fill", title: "Report not sent",
+                                                     detail: message, tint: .red), duration: 8))
+            case .emailOpened: break
+            }
+        }
         buildIslands()
         startServices()
         observeSystem()
@@ -52,17 +71,32 @@ final class NotchController: NSObject {
         observeLockedCapabilities()
         observeUpdates()
         quietWatch.onChange = { [weak self] in self?.applyQuiet() }
+        quietWatch.onTick = { [weak self] in
+            PrivacyMonitor.shared.tick()   // the same check, so it shares this timer
+            guard let self else { return }
+            // Catches a missed unlock signal (at most a few seconds late), whatever the sharing setting.
+            if ClickThrough.needsLockReconcile(isScreenLocked: self.isScreenLocked,
+                                               lockShown: self.islands.contains { $0.lock?.isShown == true }) { self.reconcileLock() }
+        }
         quietWatch.start()
         PrivacyMonitor.shared.start()
         ClipboardStore.shared.start()
+        startAgents()
         applyQuiet()
         offerCrashReport()
         #if DEBUG
         installDiagnostics()
         #endif
+        #if ENERGY_PROBE
+        installEnergyProbe()
+        #endif
     }
 
     func stop() {
+        FocusController.shared.cleanUp()
+        PerchLog.shared.flushAtQuit()
+        feedbackDelivery.removeSessionWork()
+        AgentCenter.shared.stop()
         quietWatch.stop()
         PrivacyMonitor.shared.stop()
         keyTap.stop()
@@ -95,10 +129,11 @@ final class NotchController: NSObject {
         let state = IslandState()
         state.notchSize = geometry.size
         state.hasPhysicalNotch = geometry.physical
+        PerchLog.shared.watch(state)
 
         weak var island: Island?
         let root = NotchRootView(
-            onSizeChange: { size in island?.updateHitRegion(size: size) },
+            onSizeChange: { [weak self] size in island?.updateHitRegion(size: size); self?.updateClickThrough() },
             onOpenSettings: { [weak self] in self?.showSettings() },
             onGesture: { [weak self] gesture in self?.gesture(gesture, on: island) }
         )
@@ -125,10 +160,12 @@ final class NotchController: NSObject {
         state.pointerInside = { [weak made, weak self] in
             guard let made else { return false }
             let p = made.window.convertPoint(fromScreen: NSEvent.mouseLocation)
-            if made.host.interactiveFrame.contains(p) { return true }
+            let peek = made.state.mode == .peek
             // A Glance opened from near the island stays while the pointer is still near it.
-            guard let self, made.state.mode == .peek, made.nearOpened else { return false }
-            return made.nearZone(self.prefs.hoverReach.margin).contains(p)
+            let near = peek && made.nearOpened && self.map { made.nearZone($0.prefs.hoverReach.margin).contains(p) } == true
+            return ClickThrough.pointerCountsInside(p, interactive: made.host.interactiveFrame, inNearZone: near,
+                                                    windowSize: made.window.frame.size, notch: made.state.notchSize,
+                                                    hoverOpenedGlance: peek && made.hoverOpened, span: made.hoverSpan)
         }
         state.screenWidth = screen.frame.width
         made.updateHitRegion(size: state.size(prefs: prefs, live: liveContext, isDropTarget: false))
@@ -139,7 +176,8 @@ final class NotchController: NSObject {
                     .environmentObject(calendar).environmentObject(power).environmentObject(activities)
                     .environmentObject(bus).environmentObject(controls))
             }
-            if state.screenLocked || isScreenLocked { made.lock?.show(prefs.showOnLockScreen) }
+            made.lock?.onRegionChange = { [weak self] in self?.updateClickThrough() }
+            if state.screenLocked || isScreenLocked, SessionLock.isLocked() { made.lock?.show(prefs.showOnLockScreen) }
         }
         return made
     }
@@ -190,8 +228,9 @@ final class NotchController: NSObject {
     private func offerCrashReport() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
             guard ReportService.shared.scan() else { return }
-            self?.present(Transient(kind: .alert(symbol: "exclamationmark.bubble.fill", title: "\(Brand.name) quit unexpectedly",
-                                                 detail: "Send Report in the menu", tint: .yellow), duration: 4.5))
+            let title = ReportService.shared.offeredCrash ? "\(Brand.name) quit unexpectedly" : "\(Brand.name) stopped responding"
+            self?.present(.actionable(symbol: "exclamationmark.bubble.fill", title: title,
+                                      detail: "Click to send a report", tint: .yellow, target: .sendFeedback, duration: 6))
         }
     }
 
@@ -371,11 +410,14 @@ final class NotchController: NSObject {
 
     private func rebuildForScreenChange() {
         buildIslands()
+        reconcileLock()
     }
 
     // MARK: services
 
     private func startServices() {
+        // First, before anything is saved: tells an upgrade from a new install (once per install).
+        WidgetOptions.shared.applyDefaults(to: Preferences.shared, isExistingInstall: WidgetOptions.isExistingInstall())
         usage.start()
         activities.onFinish = { [weak self] activity, message in self?.activityFinished(activity, message) }
         activities.start()
@@ -385,6 +427,13 @@ final class NotchController: NSObject {
         }
         DeviceBatteries.shared.start()
         HealthSync.shared.start()
+        bus.openSettings = { [weak self] pane in self?.showSettings(pane: pane) }
+        bus.addPromptedPage = { [weak self] in self?.addPromptedPage() }
+        bus.openAgents = { [weak self] in
+            guard let self, let state = self.activeIsland?.state else { return }
+            self.openAgents(state)
+        }
+        bus.editControls = { [weak self] in self?.editIsland(page: IslandState.controlsPage) }
         bus.perform = { [weak self] action in
             guard let self else { return }
             self.perform(action, on: self.activeIsland, source: "control")
@@ -406,6 +455,11 @@ final class NotchController: NSObject {
         Jarvis.shared.status = { [weak self] in self?.statusSnapshot() ?? [:] }
         installHotkey()
         installPinchMonitor()
+        // Add-ons run only when switched on.
+        AddOnCenter.shared.notify = { [weak self] title, detail in
+            self?.present(Transient(kind: .alert(symbol: "exclamationmark.triangle.fill", title: title, detail: detail, tint: .yellow), duration: 3))
+        }
+        AddOnCenter.shared.start()
         feedback.onReceive = { [weak self] entry in
             self?.present(Transient(kind: .alert(
                 symbol: "bubble.left.and.text.bubble.right.fill",
@@ -415,6 +469,10 @@ final class NotchController: NSObject {
             ), duration: 2.4))
         }
         calendar.start()
+        // Better widgets: each follows its own feature switch and does nothing while it is off.
+        FocusController.shared.watch()
+        CallWatch.shared.events = { [weak self] in self?.calendar.today ?? [] }
+        CallWatch.shared.start()
         time.start()
 
         powerService.onEvent = { [weak self] event in
@@ -465,7 +523,31 @@ final class NotchController: NSObject {
         batteryTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             guard let self else { return }
             self.power.update(from: self.powerService.read())
+            self.checkMeetings()
         }
+        // Switching Vitals off slows its background checks right away.
+        prefs.$featuresOff.dropFirst().receive(on: RunLoop.main)
+            .sink { _ in VitalsMonitor.shared.reschedule() }
+            .store(in: &cancellables)
+    }
+
+    /// Meetings already announced, so each is said once.
+    private var announcedMeetings = Set<String>()
+
+    /// A call with a Join link starting within two minutes opens the notch, when Meetings
+    /// is Important. Clicking it joins.
+    private func checkMeetings() {
+        guard prefs.isImportant(.meetings), focusService.currentFocus == nil else { return }
+        let now = Date()
+        guard let e = calendar.events.first(where: {
+            $0.joinURL != nil && !$0.isAllDay && !announcedMeetings.contains($0.id)
+                && $0.start.timeIntervalSince(now) <= 120 && $0.start.timeIntervalSince(now) > -60
+        }), let url = e.joinURL else { return }
+        announcedMeetings.insert(e.id)
+        let starts = e.start > now ? PageFormat.until(e.start, now: now) : "now"
+        present(.actionable(symbol: "video.fill", title: "Join \(e.title)", detail: starts, tint: .green,
+                            target: .open(url), duration: 8))
+        if prefs.hapticFeedback { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
     }
 
     /// A timer ran out, a Pomodoro phase changed, a download or AirDrop landed.
@@ -529,16 +611,24 @@ final class NotchController: NSObject {
         let vitals = VitalsMonitor.shared
         vitals.onFinding = { [weak self] finding in self?.sayVitals(finding) }
         vitals.onLowPower = { [weak self] percent, biggest in
-            guard let self else { return }
-            self.present(Transient(kind: .alert(symbol: "leaf.fill", title: "Low Power Mode would help",
-                                                detail: biggest.map { "\(percent)% · \($0) uses most" } ?? "\(percent)% left",
-                                                tint: .yellow), duration: 4))
+            guard let self, self.prefs.isImportant(.vitals) else { return }
+            self.present(self.vitalsAlert(symbol: "leaf.fill", title: "Low Power Mode would help",
+                                          detail: biggest.map { "\(percent)% · \($0) uses most" } ?? "\(percent)% left",
+                                          tint: .yellow, app: nil, duration: 4))
         }
-        vitals.onOvernight = { [weak self] lost, hours, wakes in
-            guard let self, self.prefs.vitalsMomentMorning else { return }
-            let woke = wakes.map { $0 > 0 ? " · woke \($0)×" : "" } ?? ""
-            self.present(Transient(kind: .alert(symbol: "moon.zzz.fill", title: "Lost \(lost)% while asleep",
-                                                detail: "\(Int(hours.rounded())) h\(woke)", tint: .yellow), duration: 4.5))
+        vitals.onOvernight = { [weak self] lost, hours, report in
+            guard let self, self.prefs.vitalsMomentMorning, self.prefs.isImportant(.vitals) else { return }
+            let message = VitalsEngine.sleepMessage(lost: lost, hours: hours, report: report)
+            self.present(Transient(kind: .alert(symbol: "moon.zzz.fill", title: message.title,
+                                                detail: message.detail, tint: .yellow), duration: 5))
+        }
+        vitals.onAlert = { [weak self] alert in
+            guard let self, self.prefs.isImportant(.vitals) else { return }
+            // Same manners as the detectors: quiet during a Focus.
+            if self.focusService.currentFocus != nil { return }
+            self.present(self.vitalsAlert(symbol: alert.symbol, title: alert.title, detail: alert.detail,
+                                          tint: alert.id == "memory" ? .red : .yellow, app: alert.appID, duration: 5))
+            if self.prefs.hapticFeedback { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
         }
         vitals.start()
     }
@@ -546,25 +636,174 @@ final class NotchController: NSObject {
     /// A detector fired. Quiet during a Focus (unless the battery is nearly out); full screen and
     /// screen sharing already hold alerts back until they end.
     private func sayVitals(_ finding: VitalsFinding) {
+        guard prefs.isImportant(.vitals) else { return }
         let urgent = finding.detector == .sleepBlocker && VitalsMonitor.shared.context.onBattery && VitalsMonitor.shared.context.percent <= 10
         if focusService.currentFocus != nil && !urgent { return }
-        present(Transient(kind: .alert(symbol: finding.symbol, title: finding.title, detail: finding.detail, tint: .yellow), duration: 4.5))
+        present(vitalsAlert(symbol: finding.symbol, title: finding.title, detail: finding.detail, tint: .yellow,
+                            app: finding.appID, duration: 5))
         if prefs.hapticFeedback { NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now) }
+    }
+
+    /// A Vitals alert you can click to see the app (or the page) and act on it. Without a Vitals
+    /// page on the island it's a plain alert: there'd be nowhere to go.
+    func vitalsAlert(symbol: String, title: String, detail: String?, tint: Transient.TintColor,
+                     app: String?, duration: TimeInterval) -> Transient {
+        guard prefs.shownPageIndex(containing: .tile(.vitals)) != nil else {
+            return Transient(kind: .alert(symbol: symbol, title: title, detail: detail, tint: tint), duration: duration)
+        }
+        return .actionable(symbol: symbol, title: title, detail: detail, tint: tint,
+                           target: .vitals(app: app), duration: duration)
+    }
+
+    // MARK: AI agents
+
+    /// The Agents page, or the offer to add it.
+    private func openAgents(_ state: IslandState) { goToPage(.agents, on: state) }
+
+    /// The page a quick view leads to, if it has one.
+    private func pageDestination(_ state: IslandState) -> Tile? {
+        switch state.mode {
+        case .agents:
+            return .agents
+        case .activity:
+            switch ActivityCenter.shared.top?.kind {
+            case .timer, .pomodoro: return .today
+            case .download, .airdrop: return .shelf
+            case .recording, .call, nil: return nil
+            }
+        case .peek:
+            return state.musicGlance(prefs: prefs, live: liveContext) != nil ? .media : nil
+        default:
+            return nil
+        }
+    }
+
+    /// Opens the page holding `tile`. Not on the island (or hidden): asks, right there, whether
+    /// to add it.
+    func goToPage(_ tile: Tile, on state: IslandState) {
+        state.dismissAgentCard()
+        if let index = prefs.shownPageIndex(containing: .tile(tile)) {
+            showPage(index)
+            return
+        }
+        let hidden = prefs.design.pageIndex(containing: .tile(tile)) != nil
+        state.showPagePrompt(PagePrompt(tile: tile, name: EditIslandView.tileName(tile, customs: prefs.customWidgets),
+                                        symbol: EditIslandView.tileSymbol(tile, customs: prefs.customWidgets), hidden: hidden))
+    }
+
+    /// The prompt's Add: the page goes at the end (or a hidden one comes back), and opens.
+    private func addPromptedPage() {
+        guard let state = activeIsland?.state, let prompt = state.pagePrompt else { return }
+        if let feature = Feature.owning(.tile(prompt.tile)), !prefs.isOn(feature) { prefs.setOn(feature, true) }
+        if let i = prefs.design.pageIndex(containing: .tile(prompt.tile)) {
+            prefs.design.pages[i].hidden = nil
+        } else {
+            prefs.design.addPage(CanvasGeometry.fullPage(prompt.tile))
+        }
+        state.dismissPagePrompt()
+        if let index = prefs.shownPageIndex(containing: .tile(prompt.tile)) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in self?.showPage(index) }
+        }
+    }
+
+    private func startAgents() {
+        // The Agents page arrived after people had their pages: add it once, at the end.
+        // Removing it afterwards is respected.
+        if !UserDefaults.standard.bool(forKey: "agentsPageAdded") {
+            UserDefaults.standard.set(true, forKey: "agentsPageAdded")
+            if prefs.isOn(.agents), prefs.design.pageIndex(containing: .tile(.agents)) == nil {
+                prefs.design.addPage(CanvasGeometry.fullPage(.agents))
+            }
+        }
+        let center = AgentCenter.shared
+        center.onCard = { [weak self] card in self?.showAgentCard(card) }
+        center.onApprovalGone = { [weak self] id in self?.islands.forEach { $0.state.dismissAgentCard(id) } }
+        center.onWaitCleared = { [weak self] key in self?.islands.forEach { $0.state.dismissAgentCard(session: key) } }
+        center.onDecisionCleared = { [weak self] key in self?.islands.forEach { $0.state.dismissDecisionCard(session: key) } }
+        center.start()
+    }
+
+    /// An agent finished or needs you. The card opens only when it's worth it: the feature is
+    /// Important, you aren't already looking at the agent's app, and you aren't in Focus, a call,
+    /// full screen or sharing your screen. Otherwise the count on the island says it quietly.
+    private func showAgentCard(_ card: AgentCard) {
+        let center = AgentCenter.shared
+        guard prefs.isOn(.agents), let state = activeIsland?.state else { return }
+        let ctx = AgentCardGate.Context(
+            agentsOn: true, showDone: prefs.agentsShowDone, resultsOn: prefs.agentsResultNotices,
+            important: prefs.isImportant(.agents),
+            watched: card.kind != .approval && center.isWatched(card.session),
+            editing: state.editing || state.showsVoice,
+            focus: focusService.currentFocus != nil,
+            call: AudioDevices.micInUse || AudioDevices.cameraInUse,
+            quiet: state.quiet != nil, panelOpen: state.isOpenPanel)
+        switch AgentCardGate.decide(card, ctx) {
+        case .hide(let reason):
+            if reason != "off" { AgentLog.note("card hidden reason=\(reason) kind=\(AgentCardGate.word(card.kind))") }
+            if reason == "app-in-front" {
+                center.markSeen(card.session.id)
+                if card.halts { center.holdWhileWatched(card.session.id) }
+            }
+            return
+        case .line:
+            AgentLog.note("card hidden reason=panel-open kind=\(AgentCardGate.word(card.kind))")
+            // Don't cover what's open: a line along the top instead; the card waits in the list.
+            let tool = card.session.tool.name
+            var title = "\(tool) needs you", detail = card.session.project, symbol = "hand.raised.fill"
+            var tint: Transient.TintColor = .yellow
+            switch card.kind {
+            case .done: title = "\(tool) finished"; symbol = "checkmark.circle.fill"; tint = .green
+            case .failed: title = "\(tool) stopped"; tint = .red
+            case .result(let k):
+                // Fixed words only: the notice's title and text stay on the card and in the list.
+                title = AgentCardView.resultLead(k); symbol = AgentCardView.resultSymbol(k)
+                tint = k == .success ? .green : k == .failed ? .red : .yellow
+                detail = card.session.project.isEmpty ? "Script" : card.session.project
+            default: break
+            }
+            state.present(Transient(kind: .alert(symbol: symbol, title: title, detail: detail, tint: tint), duration: 3))
+            return
+        case .show: break
+        }
+        state.showAgentCard(card)
+    }
+
+    /// Clicking an alert goes where it points; true when it did.
+    @discardableResult
+    func openTarget(of island: Island?) -> Bool {
+        guard let state = (island ?? activeIsland)?.state, let target = state.transient?.target else { return false }
+        switch target {
+        case .vitals(let app):
+            guard let index = prefs.shownPageIndex(containing: .tile(.vitals)) else { return false }
+            withAnimation(.island) { state.transient = nil }
+            showPage(index)
+            // The page picks this up as it appears (a published value is delivered on subscribe).
+            if let app { VitalsMonitor.shared.requestedApp = app }
+        case .open(let url):
+            withAnimation(.island) { state.transient = nil }
+            NSWorkspace.shared.open(url)
+        case .sendFeedback:
+            withAnimation(.island) { state.transient = nil }
+            showSendFeedback(fromCrash: true)
+        }
+        return true
     }
 
     /// Unplugging and low battery say what's costing you, instead of only the percentage.
     /// Returns true when it said something (so the plain battery alert is skipped).
     private func vitalsPowerMoment(_ event: PowerService.Event) -> Bool {
         let vitals = VitalsMonitor.shared
+        // Not Important: the plain battery alert instead.
+        guard prefs.isImportant(.vitals) else { return false }
         switch event {
         case .unplugged(let s) where prefs.vitalsMomentUnplug:
             vitals.sampleSoon { [weak self] in
                 guard let self else { return }
                 if let sum = vitals.batterySummary(), sum.minutes >= 5 {
                     // Stacked: the percentage beside the camera, what's costing you underneath.
-                    self.present(Transient(kind: .alert(symbol: "battery.75",
-                                                        title: "\(sum.names.prefix(2).joined(separator: " and ")) cost ~\(Int(sum.minutes.rounded())) min an hour",
-                                                        detail: "\(s.percentage)%", tint: .yellow), duration: 4))
+                    self.present(self.vitalsAlert(symbol: "battery.75",
+                                                  title: "\(sum.names.prefix(2).joined(separator: " and ")) cost ~\(Int(sum.minutes.rounded())) min an hour",
+                                                  detail: "\(s.percentage)%", tint: .yellow, app: nil, duration: 4.5))
                 } else {
                     self.present(Transient(kind: .alert(symbol: "battery.75", title: "On battery", detail: "\(s.percentage)%", tint: .neutral)))
                 }
@@ -576,10 +815,10 @@ final class NotchController: NSObject {
             let lpm = !vitals.context.lowPowerMode && prefs.vitalsLowPowerBelow > 0 ? " · try Low Power Mode" : ""
             let label = critical ? "Battery critical" : "Low battery"
             // Stacked: the percentage beside the camera, the biggest drain underneath.
-            present(Transient(kind: .alert(symbol: critical ? "battery.0" : "battery.25",
-                                           title: biggest.map { "\(label) · \($0) uses the most\(lpm)" } ?? label,
-                                           detail: "\(s.percentage)%",
-                                           tint: critical ? .red : .yellow), duration: 4))
+            present(vitalsAlert(symbol: critical ? "battery.0" : "battery.25",
+                                title: biggest.map { "\(label) · \($0) uses the most\(lpm)" } ?? label,
+                                detail: "\(s.percentage)%",
+                                tint: critical ? .red : .yellow, app: nil, duration: 4.5))
             return true
         default:
             return false
@@ -639,6 +878,24 @@ final class NotchController: NSObject {
 
     /// Between macOS's lock and unlock signals.
     private var isScreenLocked = false
+    /// What CGSession said at the last signal; click-through reads this, never CGSession per mouse move.
+    private var sessionLocked = false
+
+    /// Checks the real lock state. If the Mac is not locked, no lock-screen copy may stay up
+    /// (it would take every click in the top 420 pt); then re-runs click-through.
+    private func reconcileLock() {
+        let locked = SessionLock.isLocked()
+        isScreenLocked = locked
+        sessionLocked = locked
+        if !locked {
+            for island in islands where island.state.screenLocked || island.lock?.isShown == true {
+                island.state.screenLocked = false
+                island.state.moment = nil
+                island.lock?.show(false)
+            }
+        }
+        updateClickThrough()
+    }
 
     private func observeSystem() {
         NotificationCenter.default.addObserver(
@@ -651,12 +908,16 @@ final class NotchController: NSObject {
         distributed.addObserver(forName: .init("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isScreenLocked = true
+            self.sessionLocked = true
             self.islands.forEach { $0.state.screenLocked = true; $0.lock?.show(self.prefs.showOnLockScreen) }
+            self.updateClickThrough()
         }
         distributed.addObserver(forName: .init("com.apple.screenIsUnlocked"), object: nil, queue: .main) { [weak self] _ in
             guard let self else { return }
             self.isScreenLocked = false
+            self.sessionLocked = false
             self.islands.forEach { $0.state.screenLocked = false; $0.state.moment = nil; $0.lock?.show(false) }
+            self.updateClickThrough()
             // Wait for the lock screen to clear, then play the Unlock moment.
             if self.prefs.idlePresence {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { self.playMoment(.unlock) }
@@ -669,6 +930,12 @@ final class NotchController: NSObject {
             guard let self else { return }
             self.media.start()
             self.power.update(from: self.powerService.read())
+            self.reconcileLock()
+        }
+        for name in [NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                self?.reconcileLock()
+            }
         }
     }
 
@@ -884,13 +1151,53 @@ final class NotchController: NSObject {
             if state.privacyOnly, kind == .hover { perform(.peek, on: island ?? activeIsland, source: kind.rawValue) }
             return
         }
+        // A folded wait card comes back when the island is hovered or clicked.
+        if kind == .hover || kind == .click, prefs.isOn(.agents), let state = (island ?? activeIsland)?.state, !state.editing,
+           state.unfoldWait(byHover: kind == .hover,
+                            stillWaiting: { id in AgentCenter.shared.ledger.sessions.contains { $0.id == id && $0.isHalted } },
+                            fallback: { AgentCenter.shared.oldestWaitingCard(excluding: $0) }) {
+            return
+        }
+        // A click on an alert you can act on opens it, whatever a click is set to do.
+        if kind == .click, openTarget(of: island) { return }
+        // A click on a quick view (agents on hover, a Live Activity's details, the music Glance)
+        // goes to its page: the same details, in full.
+        if kind == .click, let state = (island ?? activeIsland)?.state, !state.editing,
+           state.agentCard == nil, state.pagePrompt == nil, let tile = pageDestination(state) {
+            goToPage(tile, on: state)
+            return
+        }
+        // The page prompt: only its buttons do anything.
+        if let state = (island ?? activeIsland)?.state, state.pagePrompt != nil, !state.isOpenPanel { return }
+        // An agent's card: its buttons answer it; a click elsewhere on it opens the Agents page.
+        if let state = (island ?? activeIsland)?.state, state.agentCard != nil, !state.isOpenPanel {
+            if kind == .click {
+                state.dismissAgentCard()
+                openAgents(state)
+            }
+            return
+        }
         let action = prefs.action(for: kind)
+        // A click on an open island lands on the island, button or not: it never closes it.
+        // Empty space between controls (beside Vitals' tabs, say) isn't a way out; leaving is.
+        if [.click, .doubleClick].contains(kind), [.toggleIsland, .closeIsland].contains(action),
+           let state = (island ?? activeIsland)?.state, [.expanded, .controls, .activity, .agents].contains(state.mode) { return }
         (island ?? activeIsland)?.state.log("gesture \(kind.rawValue) -> \(action.rawValue)")
         guard action != .none else { return }
         if prefs.hapticFeedback, kind != .hover {
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
         }
+        let wasCollapsed = (island ?? activeIsland)?.state.mode == .collapsed
+        let spanBefore = (island ?? activeIsland).map { $0.host.interactiveFrame.minX...$0.host.interactiveFrame.maxX }
         perform(action, on: island ?? activeIsland, source: kind.rawValue)
+        if let i = island ?? activeIsland {
+            if ClickThrough.glanceOpenedByHover(isHover: kind == .hover, wasCollapsed: wasCollapsed, nowPeek: i.state.mode == .peek) {
+                i.hoverOpened = true
+                i.hoverSpan = spanBefore
+            } else if wasCollapsed || i.state.mode != .peek {
+                i.clearHoverOpen()
+            }
+        }
         // Teach the Controls gesture once, the first time the island is explored.
         if kind == .hover, !prefs.controlsTipShown, prefs.action(for: .swipeDownRight) == .showControls,
            let state = (island ?? activeIsland)?.state {
@@ -914,7 +1221,10 @@ final class NotchController: NSObject {
             return ""
         case .peek:
             // Resting on a running Live Activity shows its details and controls instead.
-            if let state, state.mode == .collapsed, state.takeover(prefs: prefs) != nil {
+            // Resting on the agents' count shows the quick list; a click there opens their page.
+            if let state, state.mode == .collapsed, state.agentsTakeOver(prefs: prefs, live: liveContext) {
+                withAnimation(.hover) { state.mode = .agents }
+            } else if let state, state.mode == .collapsed, state.takeover(prefs: prefs) != nil {
                 withAnimation(.hover) { state.mode = .activity }
             } else {
                 withAnimation(.hover) { if state?.mode == .collapsed { state?.mode = .peek } }
@@ -928,10 +1238,14 @@ final class NotchController: NSObject {
             withAnimation(.island) { state?.mode = .collapsed }
         case .toggleIsland:
             // With a Live Activity on the island, a click opens that activity first.
-            if state?.mode == .collapsed, let state, state.takeover(prefs: prefs) != nil {
+            // Agents alone on the island, or one waiting for you: a click goes to them.
+            if state?.mode == .collapsed, let state,
+               state.agentsTakeOver(prefs: prefs, live: liveContext) || (prefs.isOn(.agents) && AgentCenter.shared.waiting > 0) {
+                openAgents(state)
+            } else if state?.mode == .collapsed, let state, state.takeover(prefs: prefs) != nil {
                 withAnimation(.island) { state.mode = .activity }
             } else {
-                let isOpen = [.expanded, .controls, .activity].contains(state?.mode)
+                let isOpen = [.expanded, .controls, .activity, .agents].contains(state?.mode)
                 withAnimation(.island) { state?.mode = isOpen ? .collapsed : .expanded }
             }
         case .nextPage, .previousPage:
@@ -976,9 +1290,8 @@ final class NotchController: NSObject {
         case .voiceCommand:
             voice.toggle()
         case .showPrivacy:
-            // The page can be removed or moved in Edit Island; without it, open the island as it is.
-            if let page = prefs.design.pageIndex(containing: .tile(.privacy)) { state?.page = page }
-            withAnimation(.island) { state?.mode = .expanded }
+            // Removed or hidden in Edit Island? Then it offers to put the page back.
+            if let state { goToPage(.privacy, on: state) }
         case .editIsland:
             editIsland()
         case .openSettings:
@@ -1028,7 +1341,7 @@ final class NotchController: NSObject {
             showLevelHUD(for: target)
             return "\(target.title) \(Int(value * 100)) percent."
         case .page(let n):
-            guard let state = activeIsland?.state, prefs.design.pages.indices.contains(n) else { return "There's no page \(n + 1)." }
+            guard let state = activeIsland?.state, prefs.shownPages.indices.contains(n) else { return "There's no page \(n + 1)." }
             withAnimation(.island) { state.page = n; state.mode = .expanded }
             return "Page \(n + 1)."
         case .setting(let key, let on):
@@ -1113,7 +1426,7 @@ final class NotchController: NSObject {
             "findings": v.findings.map { "\($0.detector.rawValue): \($0.title) — \($0.detail)" },
             "sleepBlockers": v.sleepBlockers.map { "\($0.name) \(Int($0.seconds))s" },
             "swap": VitalsEngine.bytes(v.swapUsed),
-            "page": prefs.design.pageIndex(containing: .tile(.vitals)).map { "\($0)" } ?? "none",
+            "page": prefs.shownPageIndex(containing: .tile(.vitals)).map { "\($0)" } ?? "none",
         ]
     }
 
@@ -1173,6 +1486,11 @@ final class NotchController: NSObject {
         }) { dragMonitors.append(m) }
         if let m = NSEvent.addGlobalMonitorForEvents(matching: .leftMouseUp, handler: { [weak self] _ in
             self?.fileDragEnded()
+        }) { dragMonitors.append(m) }
+        // A drop whose mouse-up lands on Perch's own window never reaches the global monitor.
+        if let m = NSEvent.addLocalMonitorForEvents(matching: .leftMouseUp, handler: { [weak self] event in
+            self?.fileDragEnded()
+            return event
         }) { dragMonitors.append(m) }
     }
 
@@ -1242,15 +1560,29 @@ final class NotchController: NSObject {
             let local = island.window.convertPoint(fromScreen: screenPoint)
             let inside = !hidden && island.host.interactiveFrame.contains(local)
             trackNearHover(island, at: local, inside: inside)
-            if island.window.ignoresMouseEvents == inside {
-                island.window.ignoresMouseEvents = !inside
+            let ignore = ClickThrough.shouldIgnore(local, clickThroughInput(island, mouse: screenPoint))
+            if island.window.ignoresMouseEvents != ignore { island.window.ignoresMouseEvents = ignore }
+            // The lock-screen copy is decided by the same rule: only a really locked Mac lets it take clicks.
+            if let lock = island.lock {
+                let lockIgnore = ClickThrough.shouldIgnore(local, clickThroughInput(island, lock: true))
+                if lock.window.ignoresMouseEvents != lockIgnore { lock.window.ignoresMouseEvents = lockIgnore }
             }
         }
     }
 
+    private func clickThroughInput(_ island: Island, lock: Bool = false, mouse: CGPoint? = nil) -> ClickThrough.Input {
+        if lock {
+            return ClickThrough.Input(kind: .lock, hit: island.lock?.host.interactiveFrame ?? .zero,
+                                      lockShown: island.lock?.isShown == true, reallyLocked: sessionLocked)
+        }
+        return ClickThrough.Input(kind: .island, hit: island.host.interactiveFrame, steppedAside: island.state.steppedAside,
+                                  dragCatch: fileDragActive && island.state.fileDragNear,
+                                  pointerNearIsland: mouse.map { isNear($0, island) } ?? true)
+    }
+
     /// Hover reach (Settings › Hover): resting the pointer near the bare island, not just on
-    /// it, opens the Glance after the usual rest. The window doesn't take the mouse there, so the
-    /// menu bar beside the notch keeps every click.
+    /// it, opens the Glance after the usual rest. Inside the menu-bar strip only the notch itself
+    /// counts (ClickThrough.hoverZone), so the menu bar beside the notch is never covered.
     #if DEBUG
     /// Test channel "bare:1": treat a wide island as bare, to check the hover area without
     /// pausing whatever is playing.
@@ -1268,6 +1600,7 @@ final class NotchController: NSObject {
         if Self.testTreatsIslandAsBare { isBare = true }
         #endif
         if state.mode == .collapsed { island.nearOpened = false }
+        if state.mode != .peek { island.clearHoverOpen() }
         let margin = isBare || island.nearOpened ? prefs.hoverReach.margin : 0
         let inZone = margin > 0 && prefs.expandOnHover && !state.steppedAside && !state.editing
             && island.nearZone(margin).contains(point)
@@ -1292,15 +1625,24 @@ final class NotchController: NSObject {
                 state.scheduleCollapse(after: prefs.hoverGrace, prefs: prefs)
             }
         }
+        // In the menu-bar strip a hover-opened Glance stays open only over the notch itself. The
+        // collapse fires after the grace (pointerInside and the view's onHover agree it isn't inside).
+        let leaving = island.hoverOpened && state.mode == .peek
+            && !ClickThrough.stripKeepsGlance(point, windowSize: island.window.frame.size, notch: state.notchSize, span: island.hoverSpan)
+        if leaving, !island.stripArmed {
+            island.stripArmed = true
+            state.scheduleCollapse(after: prefs.hoverGrace, prefs: prefs)
+        } else if !leaving { island.stripArmed = false }
     }
 
     // MARK: settings
 
     /// The Settings content, optionally opened on a given pane.
-    private func makeSettingsView(pane: SettingsView.Pane?, query: String = "") -> AnyView {
+    private func makeSettingsView(pane: SettingsView.Pane?, query: String = "", anchor: String? = nil) -> AnyView {
         let view = SettingsView(
             initialPane: pane,
             initialQuery: query,
+            initialAnchor: anchor,
             onRequestAccessibility: { MediaKeyTap.requestAccessibility() },
             onRestartKeyTap: { [weak self] in
                 self?.keyTap.stop()
@@ -1328,7 +1670,8 @@ final class NotchController: NSObject {
                 }
             },
             onEditMoment: { [weak self] moment in self?.editIsland(page: moment.editPage) },
-            onPlayMoment: { [weak self] moment in self?.playMoment(moment) }
+            onPlayMoment: { [weak self] moment in self?.playMoment(moment) },
+            onSendFeedback: { [weak self] in self?.showSendFeedback(fromCrash: false) }
         )
         .environmentObject(prefs)
         .environmentObject(time)
@@ -1348,12 +1691,12 @@ final class NotchController: NSObject {
     #if DEBUG
     /// Renders one Settings pane at full length off-screen (no scrolling, nothing
     /// cropped) to $TMPDIR/perch-diagnostics/settings-<pane>.png, for layout checks.
-    private func renderSettingsPane(_ pane: SettingsView.Pane, height: CGFloat = 1700, query: String = "") {
+    private func renderSettingsPane(_ pane: SettingsView.Pane, height: CGFloat = 1700, query: String = "", anchor: String? = nil) {
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 820, height: height),
                               styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
         window.titlebarAppearsTransparent = true
         window.isReleasedWhenClosed = false
-        window.contentView = NSHostingView(rootView: makeSettingsView(pane: pane, query: query))
+        window.contentView = NSHostingView(rootView: makeSettingsView(pane: pane, query: query, anchor: anchor))
         window.orderFrontRegardless()
         window.setFrameOrigin(NSPoint(x: -6000, y: 0))
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
@@ -1366,13 +1709,15 @@ final class NotchController: NSObject {
     }
     #endif
 
-    func showSettings() {
+    func showSettings(pane: SettingsView.Pane? = nil) {
+        PerchLog.shared.note("settings opened")
         if let settingsWindow {
+            if let pane { settingsWindow.contentView = NSHostingView(rootView: makeSettingsView(pane: pane)) }
             settingsWindow.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
             return
         }
-        let view = makeSettingsView(pane: nil)
+        let view = makeSettingsView(pane: pane)
 
         let window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 780, height: 600),
@@ -1447,6 +1792,50 @@ final class NotchController: NSObject {
         NSApp.activate(ignoringOtherApps: true)
     }
 
+    /// The "Send feedback" window (W-8). From the crash prompt it opens with the crash file
+    /// ticked; from the menu and Settings the crash box is shown unticked when a file exists.
+    func showSendFeedback(fromCrash: Bool) {
+        PerchLog.shared.note("feedback window opened")
+        if let sendFeedbackWindow {
+            if fromCrash { sendFeedbackModel?.reuseForCrash(pending: ReportService.shared.pending) }
+            sendFeedbackWindow.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        let reports = ReportService.shared
+        // From the prompt: only the new crash files (none for a hang alone, so no crash box).
+        let files = fromCrash ? reports.pending : reports.recentCrashFiles(days: 7)
+        feedbackDelivery.sweepLeftovers()
+        let model = SendFeedbackModel(
+            fromCrash: fromCrash, crashFiles: files,
+            takePicture: { [weak self] in
+                guard let island = self?.activeIsland else { return nil }
+                return IslandPicture.png(view: island.host, rect: island.host.interactiveFrame)
+            },
+            readLog: { PerchLog.shared.entries() },
+            delivery: feedbackDelivery)
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 420),
+                              styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        window.title = "Send feedback"
+        window.contentView = NSHostingView(rootView: SendFeedbackView(model: model, onClose: { [weak window] in window?.close() }))
+        window.center()
+        window.isReleasedWhenClosed = false
+        let closeToken = TokenBox()
+        closeToken.value = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            if let t = closeToken.value { NotificationCenter.default.removeObserver(t) }
+            // Closing sends and saves nothing; a crash offered here counts as handled.
+            let wasCrash = self?.sendFeedbackModel?.fromCrash ?? fromCrash
+            self?.sendFeedbackModel?.cancel()
+            self?.sendFeedbackModel = nil
+            self?.sendFeedbackWindow = nil
+            if wasCrash { ReportService.shared.dismissReports() }
+        }
+        sendFeedbackModel = model
+        sendFeedbackWindow = window
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     // MARK: lock & unlock moments
 
     private var momentWork: DispatchWorkItem?
@@ -1513,7 +1902,7 @@ final class NotchController: NSObject {
     func showPage(_ index: Int) {
         guard let state = activeIsland?.state else { return }
         withAnimation(.island) {
-            state.page = min(max(index, 0), max(prefs.design.pages.count - 1, 0))
+            state.page = min(max(index, 0), max(prefs.shownPages.count - 1, 0))
             state.mode = .expanded
         }
     }
@@ -1547,6 +1936,8 @@ final class NotchController: NSObject {
         // What a test command sets off (including synthesised clicks and swipes, which land a
         // moment later) isn't the person using Perch.
         UsageStore.ignoreUntil = Date().addingTimeInterval(8)
+        if AddOnDiagnostics.handle(command) { return }
+        if WidgetTestHooks.handle(command) { return }
         if command.hasPrefix("open:"), let page = Int(command.dropFirst(5)) {
             showPage(page)
         } else if command == "close" {
@@ -1658,6 +2049,14 @@ final class NotchController: NSObject {
                 post(.leftMouseUp, at); usleep(400_000)
                 post(.mouseMoved, original)
             }
+        } else if command == "media:replay:music" {
+            MediaLog.clear()
+            media.replayBrowserChange(musicApp: true)
+        } else if command == "media:replay" {
+            MediaLog.clear()
+            media.replayBrowserChange()
+        } else if command == "media:clearlog" {
+            MediaLog.clear()
         } else if command == "media:next" {
             media.next()
         } else if command == "media:previous" {
@@ -1734,7 +2133,7 @@ final class NotchController: NSObject {
         } else if command == "tour:start" {
             Onboarding.shared.start(rerun: true)
         } else if command.hasPrefix("tour:choose:"), let preset = Onboarding.Preset(rawValue: String(command.dropFirst(12))) {
-            Onboarding.shared.choose(preset)
+            Onboarding.shared.pick(preset)
         } else if command == "tour:next" {
             Onboarding.shared.advance()
         } else if command == "tour:finish" {
@@ -1772,6 +2171,12 @@ final class NotchController: NSObject {
         } else if command == "lockpreview:1" || command == "lockpreview:0" {
             // Shows the lock-screen island without locking, to check what it draws.
             islands.forEach { $0.lock?.show(command == "lockpreview:1") }
+            updateClickThrough()
+        } else if command == "fakewake" {
+            // What a wake or session-active signal does: re-check the real lock state.
+            reconcileLock()
+        } else if command == "clickprobe" {
+            runClickProbe()
         } else if command == "lockexpand" {
             islands.forEach { $0.lock?.model.expanded.toggle() }
         } else if command == "shelftab:clips" || command == "shelftab:files" {
@@ -1788,6 +2193,26 @@ final class NotchController: NSObject {
             // Shows what a detector's alert looks like, without waiting for the real condition.
             let app = VitalsMonitor.shared.apps.max { $0.memory < $1.memory }?.name ?? "Safari"
             sayVitals(VitalsEngine.sampleFinding(d, app: app))
+        } else if command == "vitals:memory" || command == "vitals:heat" {
+            // What the memory and heat warnings look like, naming the real biggest app right now.
+            let apps = VitalsMonitor.shared.apps.filter { $0.id != Bundle.main.bundlePath }
+            let alert = command == "vitals:memory"
+                ? VitalsEngine.memoryWarning(pressure: 2, diskFree: VitalsMonitor.shared.diskFree, apps: apps)
+                : VitalsEngine.heatWarning(thermal: .serious, apps: apps.map { var a = $0; a.cpu = max(a.cpu, a.memory > 1e9 ? 0.6 : 0); return a })
+            if let alert { VitalsMonitor.shared.onAlert?(alert) }
+        } else if command.hasPrefix("showpage:"), let n = Int(command.dropFirst(9)) {
+            showPage(n)
+        } else if command == "vitals:cost" {
+            VitalsMonitor.shared.measureCost { text in
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("perch-diagnostics/vitals-cost.txt")
+                try? text.write(to: url, atomically: true, encoding: .utf8)
+            }
+        } else if command.hasPrefix("vitals:night:") {
+            // The morning report, built from this Mac's real power log for the last N hours.
+            let hours = Double(command.dropFirst(13)) ?? 8
+            let log = VitalsMonitor.powerLog() ?? ""
+            let report = VitalsEngine.sleepReport(log: log, since: Date().addingTimeInterval(-hours * 3600))
+            VitalsMonitor.shared.onOvernight?(12, hours, report)
         } else if command.hasPrefix("vitals:lens:"), let l = VitalsLens(rawValue: String(command.dropFirst(12))) {
             VitalsMonitor.shared.requestedLens = l
         } else if command.hasPrefix("vitals:app:") {
@@ -1847,6 +2272,7 @@ final class NotchController: NSObject {
                 case "continuousSwipe": prefs.continuousSwipe = kv[1] == "1"
                 case "swipeRightForNext": prefs.swipeRightForNext = kv[1] == "1"
                 case "pageEffect": if let v = PageEffect(rawValue: kv[1]) { prefs.pageEffect = v }
+                case "agentsWing": if let v = AgentWingStyle(rawValue: kv[1]) { prefs.agentsWing = v }
                 case "skinMoments": prefs.skinMoments = kv[1] == "1"
                 case "liveVisualizer": prefs.liveVisualizer = kv[1] == "1"
                 case "openToLastPage": prefs.openToLastPage = kv[1] == "1"
@@ -1869,6 +2295,10 @@ final class NotchController: NSObject {
                 prefs.design.pages[Int(v[0])].placements[Int(v[1])].w = v[2]
                 prefs.design.pages[Int(v[0])].placements[Int(v[1])].h = v[3]
             }
+        } else if command.hasPrefix("arrange:"), case let v = command.dropFirst(8).split(separator: ":"), v.count == 2,
+                  let i = Int(v[0]), prefs.design.pages.indices.contains(i), let style = PageArrangement(rawValue: String(v[1])),
+                  let laid = style.arranged(prefs.design.pages[i], customs: prefs.customWidgets, bar: CanvasGeometry.barHeight) {
+            withAnimation(.island) { prefs.design.pages[i] = laid }
         } else if command.hasPrefix("tidy:"), let i = Int(command.dropFirst(5)), prefs.design.pages.indices.contains(i) {
             let width = (islands.first?.state.editSize.width ?? 900) - 40
             withAnimation(.island) {
@@ -1882,8 +2312,8 @@ final class NotchController: NSObject {
             let tiles = command.dropFirst(8).split(separator: ",").compactMap { Tile(token: String($0)) }
             guard !tiles.isEmpty else { return }
             withAnimation(.island) {
-                prefs.design.pages.append(CanvasGeometry.page(from: tiles, customs: prefs.customWidgets))
-                showPage(prefs.design.pages.count - 1)
+                prefs.design.addPage(CanvasGeometry.page(from: tiles, customs: prefs.customWidgets))
+                showPage(prefs.shownPages.count - 1)
             }
         } else if command.hasPrefix("hovertest:"),
                   case let parts = command.dropFirst(10).split(separator: ":"),
@@ -1913,6 +2343,52 @@ final class NotchController: NSObject {
             }
         } else if command == "controls" {
             withAnimation(.island) { activeIsland?.state.mode = .controls }
+        } else if command.hasPrefix("fsprobe:") {
+            lastLicenseResult = "fullscreen=\(MediaController.isFullScreen(String(command.dropFirst(8))))"
+        } else if command.hasPrefix("agent:") {
+            // "agent:<tool>:<event>:<session>[:<text>]" feeds a hook event in, as a hook would.
+            let parts = command.dropFirst(6).split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard parts.count >= 3, let tool = AgentTool(rawValue: parts[0]) else { return }
+            let text = parts.count > 3 ? parts[3] : nil
+            var payload: [String: Any] = ["hook_event_name": parts[1], "session_id": parts[2], "cwd": "/Users/demo/perch"]
+            switch parts[1] {
+            case "Stop", "StopFailure": payload["last_assistant_message"] = text ?? "Fixed the double cover animation for browser music."
+            case "Notification": payload["notification_type"] = "agent_needs_input"; payload["message"] = text ?? "Which branch should I use?"
+            case "PostToolUse":
+                // "<Tool>|<what>": a file path, or a command for Bash, or a pattern for Grep.
+                let bits = (text ?? "Edit|/tmp/Layout.swift").split(separator: "|", maxSplits: 1).map(String.init)
+                payload["tool_name"] = bits[0]
+                let what = bits.count > 1 ? bits[1] : ""
+                let key = ["Bash": "command", "Grep": "pattern", "Glob": "pattern", "WebFetch": "url", "WebSearch": "query"][bits[0]] ?? "file_path"
+                payload["tool_input"] = [key: what]
+            default: break
+            }
+            AgentCenter.shared.inject(tool: tool, payload: payload)
+        } else if command.hasPrefix("notice:") {
+            // "notice:<type>:<title>:<text>[:<cwd>]" sends a result notice in, as `perch-hook notify` would.
+            let parts = command.dropFirst(7).split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+            guard let type = parts.first, !type.isEmpty else { return }
+            var payload: [String: Any] = ["status": type]
+            if parts.count > 1, !parts[1].isEmpty { payload["title"] = parts[1] }
+            if parts.count > 2, !parts[2].isEmpty { payload["message"] = parts[2] }
+            if parts.count > 3, !parts[3].isEmpty { payload["cwd"] = parts[3] }
+            AgentCenter.shared.inject(tool: .script, payload: payload, host: ("com.apple.Terminal", nil))
+        } else if command == "agentanswer:allow" || command == "agentanswer:deny" {
+            if let a = AgentCenter.shared.approvals.first { AgentCenter.shared.answer(a.id, allow: command.hasSuffix("allow")) }
+        } else if command.hasPrefix("droppage:"), let tile = Tile(token: String(command.dropFirst(9))) {
+            prefs.design.pages.removeAll { $0.contains(.tile(tile)) }
+        } else if command == "agentstate" {
+            let c = AgentCenter.shared
+            let card = activeIsland?.state.agentCard.map { "\($0.kind)" } ?? "none"
+            lastLicenseResult = "listening=\(c.isListening) working=\(c.working) waiting=\(c.waiting) unseen=\(c.unseenDone) approvals=\(c.approvals.count) card=\(card) mode=\(activeIsland?.state.mode ?? .collapsed) page=\(activeIsland?.state.page ?? -1)/\(prefs.shownPages.count) agentsPage=\(prefs.shownPageIndex(containing: .tile(.agents)).map(String.init) ?? "none") prompt=\(activeIsland?.state.pagePrompt?.name ?? "none")"
+        } else if command.hasPrefix("axbuttons:") {
+            // Counts and Stop-like labels only, to learn a chat app's Stop button.
+            let labels = ChatAppWatch.buttonLabels(bundle: String(command.dropFirst(10)))
+            lastLicenseResult = "buttons=\(labels.count) " + labels.filter { $0.lowercased().contains("stop") || $0 == "not running" }.joined(separator: " ; ")
+        } else if command.hasPrefix("tabprobe:") {
+            // Counts only: no tab titles leave the app.
+            let tabs = BrowserTabTitles.titles(of: String(command.dropFirst(9)), track: UUID().uuidString)
+            lastLicenseResult = "tabs=\(tabs.count) music=\(tabs.filter(MediaKind.isMusicSite).count) video=\(tabs.filter(MediaKind.isVideoSite).count)"
         } else if command == "ax" {
             // Adds Perch to System Settings › Accessibility and shows macOS's own prompt.
             MediaKeyTap.requestAccessibility()
@@ -1922,17 +2398,101 @@ final class NotchController: NSObject {
                 let log = FileManager.default.temporaryDirectory.appendingPathComponent("perch-diagnostics/siri.txt")
                 try? (error ?? "ok").write(to: log, atomically: true, encoding: .utf8)
             }
+        } else if command == "feedback:open" || command == "feedback:open:crash" {
+            showSendFeedback(fromCrash: command == "feedback:open:crash")
+        } else if command == "feedback:ax" {
+            // The window's controls (role and label), for the accessibility check.
+            var lines: [String] = []
+            func walk(_ element: Any?, _ depth: Int) {
+                guard let e = element as? NSAccessibilityProtocol else { return }
+                let role = e.accessibilityRole()?.rawValue ?? "?"
+                let label = e.accessibilityLabel() ?? ""
+                lines.append(String(repeating: "  ", count: depth) + "\(role) \(label)")
+                (e.accessibilityChildren() ?? []).forEach { walk($0, depth + 1) }
+            }
+            walk(sendFeedbackWindow?.contentView, 0)
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perch-diagnostics")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            try? lines.joined(separator: "\n").write(to: dir.appendingPathComponent("feedback-ax.txt"), atomically: true, encoding: .utf8)
         } else if command.hasPrefix("feedback:") {
             feedback.submit(String(command.dropFirst(9)), source: "test")
         } else if command == "settings" {
             showSettings()
         } else if command.hasPrefix("settingssearch:") {
             renderSettingsPane(.general, height: 700, query: String(command.dropFirst(15)))
+        } else if command.hasPrefix("settingsjump:") {
+            // settingsjump:<pane>:<setting> — what picking a search result shows, lit row and all.
+            let parts = command.dropFirst(13).split(separator: ":", maxSplits: 1).map(String.init)
+            if parts.count == 2, let pane = SettingsView.Pane(rawValue: parts[0]) {
+                renderSettingsPane(pane, height: 700, anchor: parts[1])
+            }
         } else if command.hasPrefix("settingspane:"), let pane = SettingsView.Pane(rawValue: String(command.dropFirst(13))) {
             renderSettingsPane(pane)
         } else if command == "snapshot" {
             writeDiagnostics()
         }
+    }
+
+    private var clickProbeResults: [[String: Any]] = []
+
+    /// "clickprobe": for each island state the channel can set (collapsed, peek, open, a file drag
+    /// near, an alert, the lock-screen copy shown), runs click-through at points in the menu-bar
+    /// strip and beside the island, and records for the main and lock windows whether they would
+    /// ignore the click. Results land under "clickprobe" in state.json. Pass: every point outside
+    /// the island's hit region reports ignore=true for both windows (the lock one only when
+    /// macOS isn't really locked).
+    private func runClickProbe() {
+        guard let island = islands.first(where: { $0.state.hasPhysicalNotch }) ?? islands.first else { return }
+        clickProbeResults = []
+        let f = island.screen.frame
+        let midX = f.midX
+        // Screen offsets from the notch centre, as (dx, distance below the top): menu items either
+        // side of the notch (the 1470 pt layout's 560, 600, 900, 1200), the traffic lights, and the notch.
+        let points: [(String, CGFloat, CGFloat)] = [("menu-left-1", -175, 12), ("menu-left-2", -135, 12), ("menu-right-1", 165, 12),
+                                                    ("menu-right-2", 465, 12), ("traffic-lights", -665, 45), ("notch", 0, 12)]
+        let states = ["collapsed", "peek", "open", "dragnear", "alert", "lockpreview"]
+        func settle() {
+            island.state.mode = .collapsed
+            island.state.fileDragNear = false
+            fileDragActive = false
+            islands.forEach { $0.lock?.show(false) }
+            updateClickThrough(at: NSPoint(x: midX, y: f.minY + 100))
+        }
+        func step(_ i: Int) {
+            guard i < states.count else {
+                settle()
+                writeDiagnostics()
+                return
+            }
+            let name = states[i]
+            settle()
+            switch name {
+            case "peek": withAnimation(.island) { island.state.mode = .peek }
+            case "open": withAnimation(.island) { island.state.mode = .expanded }
+            case "dragnear": fileDragActive = true; withAnimation(.island) { island.state.fileDragNear = true }
+            case "alert":
+                island.state.present(Transient(kind: .alert(symbol: "checkmark.circle.fill", title: "Click probe", detail: "test", tint: .green), duration: 6))
+            case "lockpreview": island.lock?.show(true)
+            default: break
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [self] in
+                for (label, dx, below) in points {
+                    let screenPoint = NSPoint(x: midX + dx, y: f.maxY - below)
+                    updateClickThrough(at: screenPoint)
+                    let local = island.window.convertPoint(fromScreen: screenPoint)
+                    let inHit = island.host.interactiveFrame.contains(local)
+                    let mainIgnores = island.window.ignoresMouseEvents
+                    let lockIgnores = island.lock?.window.ignoresMouseEvents ?? true
+                    clickProbeResults.append([
+                        "state": name, "point": label, "x": Int(midX + dx - f.minX), "yFromTop": Int(below),
+                        "inHitRegion": inHit, "mainIgnores": mainIgnores, "lockIgnores": lockIgnores,
+                        "pass": lockIgnores && (inHit || name == "dragnear" || mainIgnores),
+                    ])
+                }
+                step(i + 1)
+            }
+        }
+        step(0)
     }
 
     private func writeDiagnostics() {
@@ -1988,6 +2548,9 @@ final class NotchController: NSObject {
                     "log": island.state.eventLog,
                     "ignoresMouse": island.window.ignoresMouseEvents,
                     "hitRegion": "\(island.host.interactiveFrame)",
+                    "lockShown": island.lock?.isShown ?? false,
+                    "lockIgnoresMouse": island.lock?.window.ignoresMouseEvents ?? true,
+                    "lockHitRegion": island.lock.map { "\($0.host.interactiveFrame)" } ?? "none",
                     "windowFrame": "\(island.window.frame)",
                 ]
             },
@@ -2027,6 +2590,7 @@ final class NotchController: NSObject {
                 "vitals": vitalsDiagnostics(),
             ] as [String: Any],
             "voice": "\(voice.phase)",
+            "clickprobe": clickProbeResults,
             "keyboardLight": KeyboardBacklight.isAvailable ? KeyboardBacklight.level : -1,
             "insights": usage.insights.map(\.title),
             "suggestion": usage.suggestion?.name ?? "",
@@ -2066,6 +2630,109 @@ final class NotchController: NSObject {
     }
     #endif
 
+    // MARK: energy probe (`./build.sh --energy` only)
+
+    // A few harmless commands for scripts/energy-check.sh, which measures an optimized build:
+    // open a page, close, feed an agent event, pick the agent wing, report the state. No clicks
+    // or keystrokes. Compiled only with ENERGY_PROBE, which the normal builds never set.
+    #if ENERGY_PROBE
+    private var probePack: String?
+
+    private func installEnergyProbe() {
+        UsageStore.ignoreUntil = .distantFuture   // the check isn't someone using Perch
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(handleEnergyProbe(_:)),
+            name: .init("app.perch.energyprobe"), object: nil, suspensionBehavior: .deliverImmediately
+        )
+    }
+
+    @objc private func handleEnergyProbe(_ note: Notification) {
+        guard let command = note.object as? String else { return }
+        let parts = command.split(separator: ":", maxSplits: 3, omittingEmptySubsequences: false).map(String.init)
+        switch parts.first {
+        case "open":
+            if parts.count > 1, let page = Int(parts[1]) { showPage(page) }
+        case "close":
+            withAnimation(.island) { islands.forEach { $0.state.mode = .collapsed } }
+        case "wing":
+            if parts.count > 1, let style = AgentWingStyle(rawValue: parts[1]) { prefs.agentsWing = style }
+        case "addon":
+            // addon:<id>:on|off, or addon:all:on|off
+            guard parts.count > 2 else { return }
+            let which = parts[1] == "all" ? AddOn.allCases : AddOn(rawValue: parts[1]).map { [$0] } ?? []
+            which.forEach { prefs.setOn($0, parts[2] == "on") }
+        case "pack":
+            // pack:<id>: a new user's switches, then the pack replaces the island (no undo saved).
+            guard parts.count > 1, let preset = Onboarding.Preset(rawValue: parts[1]) else { return }
+            prefs.featuresOff = []
+            WelcomePacks.apply(preset, pages: preset.pages, mode: .replace, saveUndo: false)
+            probePack = preset.rawValue
+        case "log":
+            // log:off | log:on | log:burst:<n>: the activity log's switch and a run of fixed-word notes
+            if parts.count > 1 {
+                switch parts[1] {
+                case "off": PerchLog.shared.enabled = false
+                case "on": PerchLog.shared.enabled = true
+                case "burst":
+                    let n = parts.count > 2 ? min(max(Int(parts[2]) ?? 0, 0), 1000) : 0
+                    for _ in 0..<n { PerchLog.shared.note("energy probe event") }
+                default: break
+                }
+            }
+        case "agent":
+            // agent:<event>:<session>[:<Tool>|<what>]
+            guard parts.count >= 3 else { return }
+            var payload: [String: Any] = ["hook_event_name": parts[1], "session_id": parts[2], "cwd": "/tmp/energy-check"]
+            if parts[1] == "Notification" {
+                payload["notification_type"] = "agent_needs_input"
+                payload["message"] = "Which branch should I use?"
+            }
+            if parts[1] == "PostToolUse" {
+                let bits = (parts.count > 3 ? parts[3] : "Edit|/tmp/App.swift").split(separator: "|", maxSplits: 1).map(String.init)
+                payload["tool_name"] = bits[0]
+                payload["tool_input"] = [bits[0] == "Grep" ? "pattern" : "file_path": bits.count > 1 ? bits[1] : ""]
+            }
+            AgentCenter.shared.inject(tool: .claudeCode, payload: payload)
+        case "notice":
+            // notice:success | failed | needs-decision | clear: a result card with fixed words
+            // (W-13, AC-13). `clear` puts away every pending decision, like a click on Open.
+            guard parts.count > 1 else { return }
+            if parts[1] == "clear" {
+                let c = AgentCenter.shared
+                c.ledger.sessions.filter { $0.notice?.pending == true }.forEach { c.putAwayNotice($0.id) }
+                return
+            }
+            let payload: [String: Any] = ["status": parts[1], "title": "Energy check", "message": "Energy check result", "cwd": "/tmp/energy-check"]
+            AgentCenter.shared.inject(tool: .script, payload: payload, host: ("com.apple.Terminal", 1))
+        case "state":
+            let c = AgentCenter.shared
+            let state: [String: Any] = [
+                "mode": "\(activeIsland?.state.mode ?? .collapsed)",
+                "page": activeIsland?.state.page ?? -1,
+                "pages": prefs.shownPages.count,
+                "pageNames": prefs.shownPages.map { $0.placements.map { "\($0.item)" }.joined(separator: "+") },
+                "working": c.working, "waiting": c.waiting,
+                "playing": media.now.isPlaying,
+                "wing": prefs.agentsWing.rawValue,
+                "front": NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "",
+                "addons": AddOnCenter.shared.running.map(\.rawValue).sorted(),
+                "testonly": QuitOnLastWindow.onlyBundlePrefix ?? "",
+                "pack": probePack ?? "",
+                "packPages": Onboarding.Preset(rawValue: probePack ?? "").map { max(1, $0.pages.count) } ?? 0,
+                "logLines": PerchLog.shared.text().split(separator: "\n").count,
+                "logBytes": PerchLog.shared.text().utf8.count,
+                "logWrites": PerchLog.shared.writeCount,
+            ].merging(WidgetTestHooks.state()) { mine, _ in mine }
+            let dir = FileManager.default.temporaryDirectory.appendingPathComponent("perch-energy")
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: dir.appendingPathComponent("state.json"))
+            }
+        default: WidgetTestHooks.probe(parts)
+        }
+    }
+    #endif
+
     // MARK: menu bar commands
 
     func toggleIsland() {
@@ -2098,11 +2765,18 @@ final class Island {
     var inNearZone = false
     /// The Glance showing now was opened from near the island, so nearness keeps it open.
     var nearOpened = false
+    /// The Glance showing now was opened by hover (from the notch or from near it), not by a click or key.
+    var hoverOpened = false
+    /// A strip collapse is already scheduled for this stretch in the menu bar.
+    var stripArmed = false
+    /// The collapsed island's horizontal span (window coordinates) when hover opened the Glance.
+    var hoverSpan: ClosedRange<CGFloat>?
+    func clearHoverOpen() { hoverOpened = false; stripArmed = false; hoverSpan = nil }
 
-    /// The island's hit area grown by `margin` beside and below it (the top is the screen edge).
-    func nearZone(_ margin: CGFloat) -> CGRect {
-        let f = host.interactiveFrame
-        return CGRect(x: f.minX - margin, y: f.minY - margin, width: f.width + margin * 2, height: f.height + margin)
+    /// The island's hit area grown by `margin` beside and below it, but never into the menu-bar strip beside the notch.
+    func nearZone(_ margin: CGFloat) -> ClickThrough.HoverZone {
+        ClickThrough.hoverZone(hit: host.interactiveFrame,
+                               barHeight: state.notchSize.height, windowSize: window.frame.size, margin: margin)
     }
 
     /// Keeps clicks passing through everywhere except the island itself.
@@ -2117,3 +2791,6 @@ final class Island {
         )
     }
 }
+
+/// Holds a notification observer so its own callback can remove it.
+final class TokenBox: @unchecked Sendable { var value: NSObjectProtocol? }

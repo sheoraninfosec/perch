@@ -4,10 +4,19 @@ import Foundation
 enum Tile: Hashable, Codable {
     case media, calendar, clock, battery, shelf, rings, smartStack
     case system, network, speedTest, batteryHealth, storage, health, vitals, privacy
+    /// Full pages built from the Page Kit: Your Mac (System + Network), Today (Clock + Battery).
+    case mac, today
+    /// The Controls panel, in modules that follow what you're doing.
+    case controls
+    /// AI Agents: who's working, who needs you, what finished.
+    case agents
+    /// Better widgets: a focus block, the call you're on, what you copied.
+    case focus, meeting, clipboard
     case custom(UUID)
 
     static let builtIns: [Tile] = [.media, .calendar, .clock, .battery, .shelf, .rings, .smartStack,
-                                   .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy]
+                                   .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy, .mac, .today, .agents,
+                                   .focus, .meeting, .clipboard]
 
     /// Round-trips through a plain string so tiles can travel through drag and drop.
     var token: String {
@@ -27,6 +36,13 @@ enum Tile: Hashable, Codable {
         case .health: return "health"
         case .vitals: return "vitals"
         case .privacy: return "privacy"
+        case .mac: return "mac"
+        case .today: return "today"
+        case .controls: return "controls"
+        case .agents: return "agents"
+        case .focus: return "focus"
+        case .meeting: return "meeting"
+        case .clipboard: return "clipboard"
         case .custom(let id): return "custom:\(id.uuidString)"
         }
     }
@@ -48,9 +64,31 @@ enum Tile: Hashable, Codable {
         case "health": self = .health
         case "vitals": self = .vitals
         case "privacy": self = .privacy
+        case "mac": self = .mac
+        case "today": self = .today
+        case "controlsPanel", "controls": self = .controls
+        case "agents": self = .agents
+        case "focus": self = .focus
+        case "meeting": self = .meeting
+        case "clipboard": self = .clipboard
         default:
             guard token.hasPrefix("custom:"), let id = UUID(uuidString: String(token.dropFirst(7))) else { return nil }
             self = .custom(id)
+        }
+    }
+}
+
+extension Tile {
+    /// Pages that have a size of their own, rather than the standard 132-point-high tile.
+    var fixedSize: CGSize? {
+        switch self {
+        case .vitals: return VitalsTile.size
+        case .privacy: return PrivacyTile.size
+        case .mac: return MacTile.size
+        case .today: return TodayTile.size
+        case .controls: return ControlsPanel.size
+        case .agents: return AgentsTile.size
+        default: return nil
         }
     }
 }
@@ -123,6 +161,12 @@ struct IslandLayout: Codable, Equatable {
         case .health: return 240
         case .vitals: return VitalsTile.size.width
         case .privacy: return PrivacyTile.size.width
+        case .mac: return MacTile.size.width
+        case .today: return TodayTile.size.width
+        case .controls: return ControlsPanel.size.width
+        case .agents: return AgentsTile.size.width
+        case .focus: return 230
+        case .meeting, .clipboard: return 300
         case .custom(let id): return customs.first { $0.id == id }?.size.width ?? 160
         }
     }

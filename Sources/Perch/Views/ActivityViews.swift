@@ -55,6 +55,7 @@ struct ActivityCompactView: View {
     let activity: LiveActivity
     @EnvironmentObject var state: IslandState
     @EnvironmentObject var center: ActivityCenter
+    private var hidden: Bool { activity.personal && PersonalShield.hides(state.quiet) }
 
     var body: some View {
         GeometryReader { geo in
@@ -68,12 +69,20 @@ struct ActivityCompactView: View {
                 }
                 .frame(width: wing, alignment: .center)
                 Spacer(minLength: 0)
-                Text(activity.value)
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(activity.paused ? Color.primary.opacity(0.5) : activity.tint.color)
-                    .contentTransition(.numericText())
-                    .lineLimit(1)
-                    .frame(width: wing, alignment: .center)
+                Group {
+                    if hidden {
+                        Image(systemName: "lock.fill").font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.primary.opacity(0.5))
+                            .accessibilityLabel(PersonalShield.text)
+                    } else {
+                        Text(activity.value)
+                            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(activity.paused ? Color.primary.opacity(0.5) : activity.tint.color)
+                            .contentTransition(.numericText())
+                            .lineLimit(1)
+                    }
+                }
+                .frame(width: wing, alignment: .center)
             }
             .frame(width: geo.size.width, height: geo.size.height)
         }
@@ -87,6 +96,7 @@ struct ActivityDetailView: View {
     let activity: LiveActivity
     @EnvironmentObject var state: IslandState
     @EnvironmentObject var center: ActivityCenter
+    private var hidden: Bool { activity.personal && PersonalShield.hides(state.quiet) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -94,15 +104,20 @@ struct ActivityDetailView: View {
             HStack(spacing: 14) {
                 ActivityGlyph(activity: activity, size: 46)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(activity.title).islandLabel(.semibold, size: 13).lineLimit(1).truncationMode(.middle)
-                    Text(activity.detail ?? activity.kind.title)
+                    Text(hidden ? PersonalShield.text : activity.title)
+                        .islandLabel(.semibold, size: 13).lineLimit(1).truncationMode(.middle)
+                    Text(hidden ? activity.kind.title : (activity.detail ?? activity.kind.title))
                         .islandLabel(.medium, size: 11).foregroundStyle(.primary.opacity(0.55)).lineLimit(1)
                 }
                 Spacer(minLength: 6)
-                Text(activity.value)
-                    .font(.system(size: 26, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(activity.tint.color)
-                    .contentTransition(.numericText())
+                if hidden {
+                    Image(systemName: "lock.fill").font(.system(size: 20, weight: .semibold)).foregroundStyle(.primary.opacity(0.5))
+                } else {
+                    Text(activity.value)
+                        .font(.system(size: 26, weight: .semibold).monospacedDigit())
+                        .foregroundStyle(activity.tint.color)
+                        .contentTransition(.numericText())
+                }
             }
             .padding(.top, 8)
             HStack(spacing: 10) {
@@ -118,7 +133,13 @@ struct ActivityDetailView: View {
 
     @ViewBuilder
     private var controls: some View {
+        // Buttons an activity brings with it (a call's Mute and Leave), for any kind.
+        ForEach(hidden ? [] : activity.actions) { a in
+            pill(a.title, a.symbol, destructive: a.destructive) { a.perform() }
+        }
         switch activity.kind {
+        case .call:
+            EmptyView()
         case .timer:
             pill("+1 min", "plus") { center.addMinute() }
             pill(activity.paused ? "Resume" : "Pause", activity.paused ? "play.fill" : "pause.fill") { center.toggleTimerPause() }
@@ -240,48 +261,61 @@ struct TrackArtwork: View {
     @EnvironmentObject var media: MediaController
     @State private var shown: NSImage?
     @State private var key = ""
+    /// Going back a track: everything runs the other way.
+    @State private var back = false
 
     var body: some View {
         ZStack {
             ArtworkView(image: shown, size: size, radius: radius)
                 .id(key)
-                .transition(.asymmetric(insertion: .modifier(active: SwingIn(progress: 0, size: size),
-                                                             identity: SwingIn(progress: 1, size: size)),
-                                        removal: .modifier(active: SlideAway(progress: 1, size: size),
-                                                           identity: SlideAway(progress: 0, size: size))))
+                .transition(.asymmetric(insertion: .modifier(active: SwingIn(progress: 0, size: size, back: back),
+                                                             identity: SwingIn(progress: 1, size: size, back: back)),
+                                        removal: .modifier(active: SlideAway(progress: 1, size: size, back: back),
+                                                           identity: SlideAway(progress: 0, size: size, back: back))))
         }
         .frame(width: size, height: size)
         .onAppear { shown = media.artwork; key = media.artworkKey }
         .onChange(of: media.artworkKey) { _, newKey in
-            withAnimation(.spring(response: 0.62, dampingFraction: 0.52)) {
-                shown = media.artwork
-                key = newKey
+            // The direction first, so the cover leaving takes it too; then the swap.
+            back = media.trackGoesBack
+            MediaLog.note("ANIM size=\(Int(size)) key=\(newKey) back=\(back)")
+            DispatchQueue.main.async {
+                withAnimation(.spring(response: 0.62, dampingFraction: 0.52)) {
+                    shown = media.artwork
+                    key = newKey
+                }
             }
         }
         .onChange(of: media.artwork) { _, image in
-            // A sharper copy of the same cover: swap it in quietly.
-            if media.artworkKey == key, image != nil { shown = image }
+            // A sharper copy of this song's cover: swap it in quietly. (A cover for a song
+            // that hasn't settled yet waits for the swap.)
+            if media.artworkKey == key, media.artworkOwner == key, image != nil { shown = image }
         }
     }
 }
 
+/// Next: in from the left. Back: in from the right, swinging the other way.
 private struct SwingIn: ViewModifier {
     let progress: CGFloat
     let size: CGFloat
+    var back = false
     func body(content: Content) -> some View {
+        let d: CGFloat = back ? -1 : 1
         content
-            .offset(x: (1 - progress) * -size * 1.3)
-            .rotationEffect(.degrees(Double(1 - progress) * -24), anchor: .top)
+            .offset(x: (1 - progress) * -size * 1.3 * d)
+            .rotationEffect(.degrees(Double(1 - progress) * -24 * Double(d)), anchor: .top)
             .opacity(Double(min(1, progress * 1.6)))
     }
 }
 
+/// Next: off to the right. Back: off to the left.
 private struct SlideAway: ViewModifier {
     let progress: CGFloat
     let size: CGFloat
+    var back = false
     func body(content: Content) -> some View {
         content
-            .offset(x: progress * size * 1.1)
+            .offset(x: progress * size * 1.1 * (back ? -1 : 1))
             .scaleEffect(1 - progress * 0.25)
             .blur(radius: progress * 6)
             .opacity(Double(1 - progress))
@@ -309,24 +343,25 @@ struct TrackInfoPart: View {
         VStack(spacing: 1) {
             Group {
                 if interactive {
-                    MarqueeText(text: media.now.title.isEmpty ? "Not playing" : media.now.title,
+                    MarqueeText(text: media.shownTitle.isEmpty ? "Not playing" : media.shownTitle,
                                 font: .system(size: 12, weight: .semibold), alignment: .center)
                         .frame(height: 15)
                 } else {
-                    Text(media.now.title.isEmpty ? "Song title" : media.now.title)
+                    Text(media.shownTitle.isEmpty ? "Song title" : media.shownTitle)
                         .font(.system(size: 12, weight: .semibold)).lineLimit(1)
                 }
             }
-            Text(media.now.artist.isEmpty ? media.now.app : media.now.artist)
+            Text(media.shownArtist.isEmpty ? media.now.app : media.shownArtist)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.primary.opacity(0.55))
                 .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
-        .id(media.now.title)
-        .transition(.asymmetric(insertion: .move(edge: .leading).combined(with: .opacity),
-                                removal: .move(edge: .trailing).combined(with: .opacity)))
-        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: media.now.title)
+        .id(media.shownTitle)
+        // Next: in from the left, out to the right; going back, the other way round.
+        .transition(.asymmetric(insertion: .move(edge: media.trackGoesBack ? .trailing : .leading).combined(with: .opacity),
+                                removal: .move(edge: media.trackGoesBack ? .leading : .trailing).combined(with: .opacity)))
+        .animation(.spring(response: 0.45, dampingFraction: 0.85), value: media.shownTitle)
         .clipped()
         .opensPlayer(media, when: interactive && media.hasTrack)
     }

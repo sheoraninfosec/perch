@@ -9,6 +9,8 @@ struct NotchRootView: View {
     @EnvironmentObject var media: MediaController
     @EnvironmentObject var calendar: CalendarService
     @EnvironmentObject var shelf: ShelfStore
+    /// Agents' counts change the resting island's size.
+    @ObservedObject private var agents = AgentCenter.shared
 
     @State private var isDropTarget = false
     @State private var hoverWork: DispatchWorkItem?
@@ -45,7 +47,9 @@ struct NotchRootView: View {
     private var usesCanvas: Bool {
         if state.editing || state.showsVoice { return true }
         guard !isDropTarget, !state.fileDragNear, state.transient == nil || state.isOpenPanel else { return false }
-        if state.moment != nil || state.mode == .activity { return true }
+        if state.agentCard != nil || state.pagePrompt != nil, !state.isOpenPanel { return true }
+        if state.moment != nil || state.mode == .activity || state.mode == .agents { return true }
+        if state.mode == .collapsed, state.agentsTakeOver(prefs: prefs, live: live) { return false }
         if state.mode == .collapsed, state.takeover(prefs: prefs) != nil { return false }
         return state.mode == .expanded || state.mode == .controls || state.mode == .peek || !resting.isEmpty
     }
@@ -87,7 +91,7 @@ struct NotchRootView: View {
             }
         }
         .onChange(of: state.mode) { old, new in
-            let opened: Set<IslandMode> = [.expanded, .controls, .activity]
+            let opened: Set<IslandMode> = [.expanded, .controls, .activity, .agents]
             if opened.contains(new), !opened.contains(old) { openedAt = Date(); playMoment(.open) }
             else if new == .collapsed, opened.contains(old) { playMoment(.close) }
         }
@@ -152,7 +156,8 @@ struct NotchRootView: View {
             guard prefs.expandOnHover, !state.editing else { return }
             hoverWork?.cancel()
             if inside {
-                state.cancelCollapse()
+                // Not while the strip rule says a hover-opened Glance no longer counts the pointer as inside.
+                if state.pointerInside() || state.mode != .peek { state.cancelCollapse() }
                 // Back inside before the grace period ran out: nothing to do.
                 guard state.mode == .collapsed else { return }
                 // A short rest before acting, so sweeping past the menu bar doesn't make
@@ -223,7 +228,7 @@ struct NotchRootView: View {
         .animation(.island, value: state.transient)
         .animation(.island, value: isDropTarget)
         .animation(.island, value: state.fileDragNear)
-        .animation(.islandFast, value: media.now.title)
+        .animation(.islandFast, value: media.shownTitle)
         .animation(.island, value: state.editing)
         .animation(.island, value: state.showsVoice)
         .animation(.styled(state.moment?.style(prefs) ?? .swell, speed: prefs.momentSpeed), value: state.moment)
@@ -269,6 +274,14 @@ struct NotchRootView: View {
         } else if let transient = state.transient, !state.isOpenPanel {
             TransientView(transient: transient)
                 .transition(.islandMorph)
+        } else if let prompt = state.pagePrompt, !state.isOpenPanel {
+            PagePromptView(prompt: prompt)
+                .id(prompt.id)
+                .transition(.islandMorph)
+        } else if let card = state.agentCard, !state.isOpenPanel {
+            AgentCardView(card: card) { state.dismissAgentCard(card.id) }
+                .id(card.id)
+                .transition(.islandMorph)
         } else if let moment = state.moment {
             let items = state.shown(moment.canvas(prefs.design), prefs: prefs, live: live)
             CanvasView(placements: items, entering: Set(items.map(\.id)),
@@ -277,6 +290,18 @@ struct NotchRootView: View {
                 .transition(.styled(moment.style(prefs)))
         } else {
             switch state.mode {
+            case .collapsed where state.agentsTakeOver(prefs: prefs, live: live):
+                AgentCompactView()
+                    .transition(.islandMorph)
+            case .agents:
+                VStack(spacing: 0) {
+                    AgentsPanelView()
+                    if prefs.privacyPage {
+                        Spacer(minLength: 0)
+                        PrivacyLine().padding(.horizontal, 22).padding(.bottom, 8)
+                    }
+                }
+                .transition(.islandMorph)
             case .collapsed where state.takeover(prefs: prefs) != nil:
                 ActivityCompactView(activity: state.takeover(prefs: prefs)!)
                     .transition(.islandMorph)
@@ -363,7 +388,7 @@ struct NotchRootView: View {
             shelf.add(kept, owned: true)
             if prefs.hapticFeedback { NSHapticFeedbackManager.defaultPerformer.perform(.levelChange, performanceTime: .now) }
             withAnimation(.island) { state.fileDragNear = false }
-            if prefs.openShelfAfterDrop, let shelfPage = prefs.design.pageIndex(containing: .tile(.shelf)) {
+            if prefs.openShelfAfterDrop, let shelfPage = prefs.shownPageIndex(containing: .tile(.shelf)) {
                 withAnimation(.island) {
                     state.page = shelfPage
                     state.mode = .expanded
@@ -420,8 +445,8 @@ struct GlanceStrip: View {
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { media.openPlayer() }
                     VStack(alignment: .leading, spacing: 1) {
-                        Text(media.now.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(media.now.artist.isEmpty ? media.now.app : media.now.artist)
+                        Text(media.shownTitle).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Text(media.shownArtist.isEmpty ? media.now.app : media.shownArtist)
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(.primary.opacity(0.55)).lineLimit(1)
                     }

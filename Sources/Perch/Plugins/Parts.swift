@@ -17,6 +17,8 @@ enum Part: Hashable, Codable {
     case suggestedApp, glance, lockGlyph, liveActivity, timerButton, deviceBatteries, trackInfo
     case macRings, batteryGauge, volumeGauge, brightnessGauge
     case privacyLine, privacyMark
+    /// AI agents at a glance: working, waiting for you, finished.
+    case agents
     case custom(UUID)
 
     var token: String {
@@ -39,6 +41,8 @@ enum Part: Hashable, Codable {
 /// island closes the gap, so it never sits there with an empty slot.
 enum PartRequirement {
     case always, track, event, brightness, keyboard, suggestion, activity, privacy
+    /// An agent is working, waiting for you, or has a result you haven't seen.
+    case agents
 }
 
 /// The registry. Adding a part to Perch is one entry here plus its case in `PartView`.
@@ -81,6 +85,7 @@ struct PartPlugin {
         PartPlugin(part: .suggestedApp, key: "suggestedApp", name: "Suggested app", symbol: "sparkles", width: 22, group: "Smart", requires: .suggestion),
         PartPlugin(part: .glance, key: "glance", name: "Glance", symbol: "rectangle.topthird.inset.filled", width: 260, group: "Glance", requires: .always),
         PartPlugin(part: .lockGlyph, key: "lockGlyph", name: "Lock", symbol: "lock.fill", width: 22, group: "Glance", requires: .always),
+        PartPlugin(part: .agents, key: "agents", name: "AI Agents", symbol: "sparkles", width: 32, group: "Smart", requires: .agents),
         PartPlugin(part: .liveActivity, key: "liveActivity", name: "Live Activity", symbol: "dot.radiowaves.left.and.right", width: 86, group: "Live", requires: .activity),
         PartPlugin(part: .deviceBatteries, key: "deviceBatteries", name: "Device batteries", symbol: "battery.100", width: 120, group: "Watch", requires: .always),
         PartPlugin(part: .timerButton, key: "timerButton", name: "Timer", symbol: "timer", width: 26, group: "Controls", requires: .always),

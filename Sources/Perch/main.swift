@@ -6,7 +6,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let controller = NotchController()
     private var statusItem: NSStatusItem?
     private var updateItem: NSMenuItem?
-    private var reportItem: NSMenuItem?
     private var skinWatch: AnyCancellable?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -36,6 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // First run: the welcome tour teaches the island and asks for permissions one at a time.
         UserDefaults.standard.set(true, forKey: "hasLaunchedBefore")
+        Onboarding.shared.onEditIsland = { [weak self] in self?.controller.editIsland() }
         if !Onboarding.hasRun {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { Onboarding.shared.start() }
         }
@@ -53,32 +53,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
         item.button?.image?.isTemplate = true
 
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Open the island", action: #selector(toggleIsland), keyEquivalent: "")
-            .target = self
-        menu.addItem(withTitle: "Edit Island…", action: #selector(editIsland), keyEquivalent: "e")
-            .target = self
-        menu.addItem(withTitle: "Send Feedback…", action: #selector(sendFeedback), keyEquivalent: "")
-            .target = self
-        let report = menu.addItem(withTitle: "Send Crash Report…", action: #selector(sendReport), keyEquivalent: "")
-        report.target = self
-        reportItem = report
-        #if DEBUG
-        menu.addItem(withTitle: "Tell Claude…", action: #selector(tellClaude), keyEquivalent: "")
-            .target = self
-        #endif
-        menu.addItem(.separator())
-        let update = menu.addItem(withTitle: "Check for Updates…", action: #selector(checkOrInstallUpdate), keyEquivalent: "")
-        update.target = self
-        updateItem = update
-        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
-            .target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit \(Brand.name)", action: #selector(quit), keyEquivalent: "q")
-            .target = self
+        let menu = Self.makeMenu(target: self)
+        updateItem = menu.items.first { $0.action == #selector(checkOrInstallUpdate) }
         menu.delegate = self
         item.menu = menu
         statusItem = item
+    }
+
+    /// The menu bar menu. A function of its own so a test can list the items.
+    static func makeMenu(target: AnyObject) -> NSMenu {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Open the island", action: #selector(toggleIsland), keyEquivalent: "")
+            .target = target
+        menu.addItem(withTitle: "Edit Island…", action: #selector(editIsland), keyEquivalent: "e")
+            .target = target
+        menu.addItem(withTitle: "Send feedback…", action: #selector(sendFeedback), keyEquivalent: "")
+            .target = target
+        #if DEBUG
+        menu.addItem(withTitle: "Tell Claude…", action: #selector(tellClaude), keyEquivalent: "")
+            .target = target
+        #endif
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkOrInstallUpdate), keyEquivalent: "")
+            .target = target
+        menu.addItem(withTitle: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+            .target = target
+        menu.addItem(.separator())
+        menu.addItem(withTitle: "Quit \(Brand.name)", action: #selector(quit), keyEquivalent: "q")
+            .target = target
+        return menu
     }
 
     @MainActor
@@ -93,8 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleIsland() { controller.toggleIsland() }
     @objc private func editIsland() { controller.editIsland() }
-    @objc private func sendFeedback() { ReportService.shared.sendFeedback() }
-    @objc private func sendReport() { ReportService.shared.sendReports() }
+    @objc private func sendFeedback() { controller.showSendFeedback(fromCrash: false) }
     #if DEBUG
     @objc private func tellClaude() { controller.showFeedbackComposer() }
     #endif
@@ -103,7 +105,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// The menu names what the update item will do right now.
     func menuNeedsUpdate(_ menu: NSMenu) {
-        reportItem?.isHidden = ReportService.shared.pending.isEmpty
         if case .available(let r) = UpdateService.shared.phase {
             updateItem?.title = "Install Update (\(r.version), build \(r.build))…"
         } else if case .downloading = UpdateService.shared.phase {
@@ -119,6 +120,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             controller.showSettings()   // General shows the result
         }
     }
+}
+
+// Run as an AI agent's hook (`perch-hook claude`): pass the event to the running Perch and
+// exit, before anything of the app starts.
+if let i = CommandLine.arguments.firstIndex(of: "--agent-hook") {
+    AgentHookClient.run(Array(CommandLine.arguments[(i + 1)...]))
 }
 
 let app = NSApplication.shared

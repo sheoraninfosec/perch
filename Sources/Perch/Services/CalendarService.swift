@@ -14,11 +14,17 @@ final class CalendarService: ObservableObject {
         let isAllDay: Bool
         let colorHex: String
         let location: String?
+        /// A Zoom, Meet, Teams or Webex link found in the event, for a one-click Join.
+        var meetingURL: URL? = nil
 
         var isNow: Bool { Date() >= start && Date() <= end }
+        /// The link to offer as Join: only while the Meetings feature is on.
+        var joinURL: URL? { Preferences.shared.isOn(.meetings) ? meetingURL : nil }
     }
 
     @Published private(set) var events: [Item] = []
+    /// All of today's timed events from the start of the day (at most 40), for the day timeline.
+    @Published private(set) var today: [Item] = []
     @Published private(set) var accessGranted = false
     /// Days of the current month that have at least one event.
     @Published private(set) var busyDays: Set<Int> = []
@@ -67,6 +73,13 @@ final class CalendarService: ObservableObject {
         let limited: [EKEvent] = Array(sortedUpcoming.prefix(12))
 
         events = limited.map(Self.makeItem)
+        let dayStart = calendar.startOfDay(for: now)
+        let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? end
+        let dayPredicate = store.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: nil)
+        let dayEvents: [EKEvent] = store.events(matching: dayPredicate)
+            .filter { !$0.isAllDay }
+            .sorted { $0.startDate < $1.startDate }
+        today = Array(dayEvents.prefix(40)).map(Self.makeItem)
         busyDays = Self.busyDays(in: store, calendar: calendar, reference: now)
     }
 
@@ -81,8 +94,23 @@ final class CalendarService: ObservableObject {
             end: event.endDate,
             isAllDay: event.isAllDay,
             colorHex: hex(from: event.calendar?.cgColor),
-            location: location
+            location: location,
+            meetingURL: meetingLink(in: [event.url?.absoluteString, event.location, event.notes].compactMap { $0 })
         )
+    }
+
+    /// The first video-call link in these texts.
+    static func meetingLink(in texts: [String]) -> URL? {
+        let hosts = ["zoom.us", "meet.google.com", "teams.microsoft.com", "teams.live.com", "webex.com", "facetime.apple.com", "whereby.com"]
+        guard let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue) else { return nil }
+        for text in texts {
+            for match in detector.matches(in: text, range: NSRange(text.startIndex..., in: text)) {
+                if let url = match.url, let host = url.host?.lowercased(), hosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+                    return url
+                }
+            }
+        }
+        return nil
     }
 
     private static func busyDays(in store: EKEventStore, calendar: Calendar, reference: Date) -> Set<Int> {

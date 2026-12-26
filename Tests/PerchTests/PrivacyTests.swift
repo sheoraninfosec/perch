@@ -152,3 +152,49 @@ struct PrivacyLayoutTests {
         #expect(CanvasGeometry.addingPrivacyMark(to: both, notch: notch, physical: true, customs: []) == both)
     }
 }
+
+@Suite("Privacy: sharing the island with agents")
+struct PrivacyWithAgentsTests {
+    private func state() -> IslandState {
+        let s = IslandState()
+        s.notchSize = notch
+        s.hasPhysicalNotch = true
+        return s
+    }
+    private func has(_ items: [Placement], _ part: Part) -> Bool { items.contains { $0.item == .part(part) } }
+
+    @Test func agentsAloneBecomeABadgeBesideTheMark() {
+        let s = state(), empty = IslandCanvas()
+        let agents = LiveContext(hasAgents: true), both = LiveContext(hasAgents: true, hasPrivacy: true)
+        #expect(s.restingShown(prefs: .shared, live: agents, resting: empty).isEmpty)
+        let shown = s.restingShown(prefs: .shared, live: both, resting: empty)
+        #expect(shown.count == 2 && has(shown, .privacyMark) && has(shown, .agents) && noOverlaps(shown))
+        #expect(!s.agentsTakeOver(prefs: .shared, live: both, resting: empty))
+    }
+
+    @Test func onlyTheMarkShowsWhileSharing() {
+        let s = state()
+        s.quiet = .sharing
+        let live = LiveContext(showMusic: true, hasAgents: true, hasPrivacy: true)
+        let mine = IslandCanvas(placements: [Placement(item: .part(.title), x: -140, y: 16)])
+        #expect(s.privacyOnly && !s.steppedAside)
+        #expect(s.restingShown(prefs: .shared, live: live, resting: mine).map(\.item) == [.part(.privacyMark)])
+        #expect(!s.agentsTakeOver(prefs: .shared, live: LiveContext(hasAgents: true), resting: IslandCanvas()))
+        #expect(s.musicGlance(prefs: .shared, live: live) == nil)
+        #expect(s.hoverShown(resting: [], prefs: .shared, live: live).map(\.item) == [.part(.privacyLine)])
+    }
+
+    /// An open page prompt (or an agent's card) from before sharing hides the island instead.
+    @Test func aLeftoverPromptIsNeverShownWhileSharing() {
+        let s = state()
+        s.quiet = .sharing
+        s.pagePrompt = PagePrompt(tile: .today, name: "Today", symbol: "sun.max.fill", hidden: false)
+        #expect(!s.privacyOnly)
+        #expect(s.steppedAside)
+    }
+
+    @Test(arguments: Tile.builtIns)
+    func heightNeedsNoSettings(_ tile: Tile) {
+        #expect(Item.tile(tile).baseHeight == Item.tile(tile).baseSize(customs: []).height)
+    }
+}
