@@ -30,6 +30,7 @@ enum SettingsHelp {
         "Special tools": "Switch each tool on or off; ★ lets it open the notch to alert you",
         "Focus tool": "A timed block with a countdown on the island",
         "Meeting mode tool": "Mute, go back to your call or join the next one; it never hears audio",
+        "Content desk tool": "Today's posts from your post log, and the next story from News Radar",
         "Clipboard tool": "Search, pin and copy back what you copied; pins are saved on this Mac",
         "Turn on Do Not Disturb during a block": "Runs two Shortcuts you make, only when a block starts and ends",
         "Apps left out": "Copies made in these apps are never recorded",

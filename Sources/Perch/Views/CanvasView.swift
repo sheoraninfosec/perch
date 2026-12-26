@@ -1144,7 +1144,7 @@ struct EditIslandView: View {
     private var paletteGroups: [(title: String, items: [Item])] {
         func parts(_ list: [Part]) -> [Item] { list.map(Item.part) }
         var groups: [(String, [Item])] = [
-            ("Pages", [.tile(.vitals), .tile(.agents), .tile(.mac), .tile(.today)]),
+            ("Pages", [.tile(.vitals), .tile(.agents), .tile(.mac), .tile(.today), .tile(.contentDesk)]),
             ("Smart", [.tile(.smartStack), .tile(.rings)] + parts([.agents, .liveActivity, .glance, .suggestedApp, .lockGlyph])),
             ("Music", [.tile(.media)] + parts([.trackInfo, .artwork, .playPause, .previous, .next, .visualizer, .title])),
             ("System", [.tile(.system), .tile(.network), .tile(.speedTest), .tile(.batteryHealth), .tile(.storage), .tile(.battery)]
@@ -1267,6 +1267,7 @@ struct EditIslandView: View {
         case .focus: return "Focus"
         case .meeting: return "Meeting mode"
         case .clipboard: return "Clipboard"
+        case .contentDesk: return "Content desk"
         case .custom(let id): return customs.first { $0.id == id }?.name ?? "Widget"
         }
     }
@@ -1294,6 +1295,7 @@ struct EditIslandView: View {
         case .focus: return "brain.head.profile"
         case .meeting: return "phone.fill"
         case .clipboard: return "doc.on.clipboard"
+        case .contentDesk: return Feature.contentDesk.symbol
         case .custom(let id): return customs.first { $0.id == id }?.symbol ?? "square"
         }
     }

@@ -33,6 +33,11 @@
 	<string>14.0</string>
 	<key>LSUIElement</key>
 	<true/>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSAppSleepDisabled</key>
 	<true/>
 	<key>NSAppleEventsUsageDescription</key>
@@ -45,6 +50,8 @@
 	<string>Perch shows your upcoming events in the notch.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Perch shows your upcoming events in the notch.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>The Content desk reads the post log you chose. Perch never changes it.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>

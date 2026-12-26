@@ -37,7 +37,7 @@ struct TileView: View {
         switch tile {
         case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .mac, .today, .agents,
              .clock, .battery, .rings, .media, .shelf,
-             .focus, .meeting, .clipboard: return true
+             .focus, .meeting, .clipboard, .contentDesk: return true
         default: return false
         }
     }
@@ -83,6 +83,7 @@ struct TileView: View {
             case .focus: FocusTile()
             case .meeting: MeetingTile()
             case .clipboard: ClipboardTile()
+            case .contentDesk: ContentDeskTile()
             case .custom(let id):
                 if let widget = prefs.customWidgets.first(where: { $0.id == id }) {
                     CustomTile(widget: widget)

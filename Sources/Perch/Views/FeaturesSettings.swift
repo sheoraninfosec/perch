@@ -104,6 +104,7 @@ private struct FeatureCard: View {
                 switch feature {
                 case .focus: FocusOptionsRow().padding(.leading, 42)
                 case .clipboard: ClipboardOptionsRow().padding(.leading, 42)
+                case .contentDesk: ContentDeskOptionsRow().padding(.leading, 42)
                 default: EmptyView()
                 }
             }

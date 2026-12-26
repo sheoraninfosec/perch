@@ -69,7 +69,7 @@ for case, fn in panes.items():
         # (each card is anchored by its title; options by the label shown).
         lines += [f'        (.features, "{t}", "{a}"),' for t, a in [
             ("Focus", "Focus tool"), ("Meeting mode", "Meeting mode tool"), ("Clipboard widget", "Clipboard tool"),
-            ("Day timeline", "Today tool")]]
+            ("Day timeline", "Today tool"), ("Content desk", "Content desk tool")]]
         lines += [f'        (.addons, "{t}", {swift(a)}),' for t, a in entries(addons_src)]
     if case == "shelf":
         lines += [f'        (.vitals, "{t}", {swift(a)}),' for t, a in entries(vitals_src)]

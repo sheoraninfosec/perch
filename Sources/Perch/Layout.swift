@@ -12,11 +12,13 @@ enum Tile: Hashable, Codable {
     case agents
     /// Better widgets: a focus block, the call you're on, what you copied.
     case focus, meeting, clipboard
+    /// Content desk: today's posts and the next story.
+    case contentDesk
     case custom(UUID)
 
     static let builtIns: [Tile] = [.media, .calendar, .clock, .battery, .shelf, .rings, .smartStack,
                                    .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .mac, .today, .agents,
-                                   .focus, .meeting, .clipboard]
+                                   .focus, .meeting, .clipboard, .contentDesk]
 
     /// Round-trips through a plain string so tiles can travel through drag and drop.
     var token: String {
@@ -42,6 +44,7 @@ enum Tile: Hashable, Codable {
         case .focus: return "focus"
         case .meeting: return "meeting"
         case .clipboard: return "clipboard"
+        case .contentDesk: return "contentDesk"
         case .custom(let id): return "custom:\(id.uuidString)"
         }
     }
@@ -69,6 +72,7 @@ enum Tile: Hashable, Codable {
         case "focus": self = .focus
         case "meeting": self = .meeting
         case "clipboard": self = .clipboard
+        case "contentDesk": self = .contentDesk
         default:
             guard token.hasPrefix("custom:"), let id = UUID(uuidString: String(token.dropFirst(7))) else { return nil }
             self = .custom(id)
@@ -85,6 +89,7 @@ extension Tile {
         case .today: return TodayTile.size
         case .controls: return ControlsPanel.size
         case .agents: return AgentsTile.size
+        case .contentDesk: return ContentDeskTile.size
         default: return nil
         }
     }
@@ -161,6 +166,7 @@ struct IslandLayout: Codable, Equatable {
         case .today: return TodayTile.size.width
         case .controls: return ControlsPanel.size.width
         case .agents: return AgentsTile.size.width
+        case .contentDesk: return ContentDeskTile.size.width
         case .focus: return 230
         case .meeting, .clipboard: return 300
         case .custom(let id): return customs.first { $0.id == id }?.size.width ?? 160

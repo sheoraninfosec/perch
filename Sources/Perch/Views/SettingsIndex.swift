@@ -30,6 +30,7 @@ extension SettingsView {
         (.features, "Meeting mode", "Meeting mode tool"),
         (.features, "Clipboard widget", "Clipboard tool"),
         (.features, "Day timeline", "Today tool"),
+        (.features, "Content desk", "Content desk tool"),
         (.addons, "Allow in Accessibility Settings", "Add-ons"),
         (.addons, "Add-ons", "Add-ons"),
         (.addons, "Move files in Finder", "Move files in Finder"),

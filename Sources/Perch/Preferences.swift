@@ -502,6 +502,13 @@ final class Preferences: ObservableObject {
             if vitalsPage, design.pageIndex(containing: .tile(.vitals)) == nil { design.addPage(CanvasGeometry.vitalsPage()) }
             d.set(true, forKey: "vitalsPageAdded")
         }
+        // The Content desk arrives the same way.
+        if !d.bool(forKey: "contentDeskPageAdded") {
+            if !featuresOff.contains(Feature.contentDesk.rawValue), design.pageIndex(containing: .tile(.contentDesk)) == nil {
+                design.addPage(CanvasGeometry.fullPage(.contentDesk))
+            }
+            d.set(true, forKey: "contentDeskPageAdded")
+        }
         // Step 1 of the page refresh: System + Network become Your Mac, Clock + Battery
         // Health become Today. The old arrangement is kept, so it can be put back.
         if !d.bool(forKey: "pagesRefreshed1") {

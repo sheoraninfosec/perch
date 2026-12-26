@@ -4,6 +4,11 @@ Notable changes to Perch. Versions follow [Semantic Versioning](https://semver.o
 
 ## [Unreleased]
 
+### Added (26 December, this fork)
+- **Content desk page:** today's morning and evening posts with their status from your own post
+  log, and an AI security story to consider from your local News Radar, leaving out ones you've
+  used. Choose the log in Settings › Features. It reads when the page opens and changes nothing.
+
 ### Added (25 December)
 - **Send feedback:** one window replaces "Send Feedback…" and "Send Crash Report…" in the Perch
   menu and in Settings. Pick Bug, Glitch or Idea, write what happened, and send it to the feedback

@@ -7,6 +7,8 @@ enum Feature: String, CaseIterable, Identifiable {
     case vitals, mac, today, meetings, markets, agents
     /// Better widgets (W-6): each is a widget with its own switch.
     case focus, meetingMode, clipboard
+    /// This fork's own page: today's posts and the next story.
+    case contentDesk
     var id: String { rawValue }
 
     var title: String {
@@ -20,6 +22,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .focus: return "Focus"
         case .meetingMode: return "Meeting mode"
         case .clipboard: return "Clipboard"
+        case .contentDesk: return "Content desk"
         }
     }
 
@@ -35,6 +38,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .focus: return "Focus blocks with a countdown on the island, and Do Not Disturb if you want it"
         case .meetingMode: return "Mute or go to your call from the island"
         case .clipboard: return "Search, pin and copy back what you copied"
+        case .contentDesk: return "Today's two posts and the next AI security story"
         }
     }
 
@@ -50,6 +54,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .focus: return "Works only while a block runs · no background cost"
         case .meetingMode: return "Notices when an app starts using the microphone · no polling, never hears audio"
         case .clipboard: return "Checks the clipboard twice a second while on"
+        case .contentDesk: return "Reads your post log and News Radar when its page opens · no background cost"
         }
     }
 
@@ -64,6 +69,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .focus: return "brain.head.profile"
         case .meetingMode: return "phone.fill"
         case .clipboard: return "doc.on.clipboard"
+        case .contentDesk: return "square.and.pencil"
         }
     }
 
@@ -78,6 +84,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .focus: return PKTint.red
         case .meetingMode: return PKTint.green
         case .clipboard: return PKTint.blue
+        case .contentDesk: return PKTint.teal
         }
     }
 
@@ -104,6 +111,7 @@ enum Feature: String, CaseIterable, Identifiable {
         case .mac: return .mac
         case .today: return .today
         case .agents: return .agents
+        case .contentDesk: return .contentDesk
         default: return nil
         }
     }

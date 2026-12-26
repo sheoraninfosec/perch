@@ -90,6 +90,7 @@ token, width, name, symbol and view.
 | `UsageStore` | Front-app changes | Events; 60 s flush |
 | `ShelfStore` | App Support/Perch/Shelf | User actions |
 | `VoiceService`, `Jarvis` | Speech framework; Claude API with the user's key | User actions |
+| `ContentDeskStore` | The chosen post log (.xlsx, through `/usr/bin/unzip`), News Radar's ledger, and `127.0.0.1:8787` | Once each time the page opens; read-only |
 | `FeedbackService` | App Support/Perch/Feedback/inbox.md | Siri shortcut / menu |
 
 ## 7. Actions
