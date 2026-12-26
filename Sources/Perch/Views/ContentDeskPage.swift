@@ -41,7 +41,7 @@ struct ContentDeskTile: View {
         case .missing:
             setup("Can't find your post log", "It may have been moved or renamed")
         case .unreadable:
-            setup("Can't read your post log", "It needs Date, Slot and Status columns, and Perch needs access to its folder")
+            setup("Can't read your post log", "It needs Date, Slot and Status columns, and folder access")
         case .loading:
             header("Content desk", "Reading your post log…") { EmptyView() }
         }
