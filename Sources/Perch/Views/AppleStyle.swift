@@ -19,13 +19,14 @@ struct BatteryGlyph: View {
     var body: some View {
         let height = width * 0.48
         let fill: Color = charging ? IslandColors.green : (level <= 0.2 ? IslandColors.red : .primary)
+        let filled: CGFloat = (width * 0.9 - 4) * CGFloat(min(max(level, 0), 1))
         HStack(spacing: width * 0.04) {
             ZStack(alignment: .leading) {
                 RoundedRectangle(cornerRadius: height * 0.32, style: .continuous)
                     .stroke(Color.primary.opacity(0.4), lineWidth: 1)
                 RoundedRectangle(cornerRadius: height * 0.2, style: .continuous)
                     .fill(fill)
-                    .frame(width: max((width * 0.9 - 4) * min(max(level, 0), 1), 2))
+                    .frame(width: max(filled, 2))
                     .padding(2)
                 if charging {
                     Image(systemName: "bolt.fill")
