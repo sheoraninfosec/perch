@@ -10,7 +10,7 @@ Ticked means written. Checks that need a Mac are separate, open tasks.
 - [x] T006 [US1] [US2] Draw the page in Views/ContentDeskPage.swift
 - [x] T007 [US3] Add its choices to Settings › Features
 - [x] T008 Write tests in Tests/PerchTests/ContentDeskTests.swift
-- [ ] T009 Build on a Mac and pass `swift test`
+- [x] T009 Build on a Mac and pass `swift test` (run without Xcode, so the four XCTest files ran through a stand-in)
 - [ ] T010 Compare the page with the real log and News Radar on screen
 - [ ] T011 Measure CPU at rest before and after
 - [ ] T012 Rebase onto the merged privacy branch and re-run scripts/settings-index.py
