@@ -242,12 +242,14 @@ enum RadarFeed {
     /// The best stories first, without any already used. Videos and status pages aren't stories to post.
     static func ranked(_ stories: [RadarStory], used: Set<String>, now: Date, limit: Int = 5) -> [RadarStory] {
         var seen = used
-        return stories
+        let scored: [(story: RadarStory, points: Double)] = stories
             .filter { !["video", "status"].contains($0.category) }
-            .map { ($0, score($0, now: now)) }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.published > $1.0.published }
-            .compactMap { seen.insert($0.0.id).inserted ? $0.0 : nil }
-            .prefix(limit).map { $0 }
+            .map { (story: $0, points: score($0, now: now)) }
+        let best = scored.sorted { a, b in
+            a.points != b.points ? a.points > b.points : a.story.published > b.story.published
+        }
+        let fresh: [RadarStory] = best.compactMap { seen.insert($0.story.id).inserted ? $0.story : nil }
+        return Array(fresh.prefix(limit))
     }
 
     /// How much a story matters to an AI security page: being used in attacks first, then
