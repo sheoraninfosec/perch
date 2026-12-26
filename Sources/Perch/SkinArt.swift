@@ -743,7 +743,7 @@ struct SixGemsArt: View {
                 .stroke(LinearGradient(colors: Skin.goldMetal, startPoint: .top, endPoint: .bottom), style: StrokeStyle(lineWidth: w * 0.13, lineCap: .round))
                 .shadow(color: .black.opacity(0.5), radius: w * 0.02, y: w * 0.015)
                 ForEach(0..<6) { i in
-                    let a = Angle.degrees(222 + Double(i) * 19).radians
+                    let a = CGFloat(Angle.degrees(222 + Double(i) * 19).radians)
                     let c = CGPoint(x: w / 2 + cos(a) * w * 0.55, y: w * 1.05 + sin(a) * w * 0.55)
                     let colour = SkinMomentView.gemColours[i]
                     Circle().fill(RadialGradient(colors: [colour.opacity(0.7), .clear], center: .center, startRadius: 0, endRadius: w * 0.07))
@@ -770,7 +770,7 @@ struct ShadowRunnerArt: View {
                 Path { p in
                     let c = CGPoint(x: w * 0.5, y: w * 0.56)
                     for k in 0...140 {
-                        let a = Double(k) / 140 * .pi * 6, r = w * (0.02 + Double(k) / 140 * 0.36)
+                        let a: CGFloat = CGFloat(k) / 140 * .pi * 6, r: CGFloat = w * (0.02 + CGFloat(k) / 140 * 0.36)
                         let pt = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
                         k == 0 ? p.move(to: pt) : p.addLine(to: pt)
                     }
@@ -832,9 +832,10 @@ struct KiSurgeArt: View {
                         var flame = Path()
                         let n = 18
                         for k in 0...n {
-                            let a = Double.pi + Double.pi * Double(k) / Double(n)
-                            let spike = k % 2 == 0 ? 1.0 : 0.62
-                            let r = size.width * (0.42 - Double(layer) * 0.1) * spike * (0.8 + 0.4 * sin(Double(k) * 1.3))
+                            let a: CGFloat = .pi + .pi * CGFloat(k) / CGFloat(n)
+                            let spike: CGFloat = k % 2 == 0 ? 1.0 : 0.62
+                            let reach: CGFloat = size.width * (0.42 - CGFloat(layer) * 0.1)
+                            let r: CGFloat = reach * spike * (0.8 + 0.4 * sin(CGFloat(k) * 1.3))
                             let pt = CGPoint(x: c.x + cos(a) * r * 0.8, y: c.y + sin(a) * r * 1.1)
                             k == 0 ? flame.move(to: pt) : flame.addLine(to: pt)
                         }

@@ -130,8 +130,8 @@ struct SkinMomentView: View {
     static func star(_ c: CGPoint, _ r: CGFloat) -> Path {
         var p = Path()
         for k in 0..<8 {
-            let a = Double.pi / 4 * Double(k) - .pi / 2
-            let rr = k % 2 == 0 ? r : r * 0.32
+            let a: CGFloat = .pi / 4 * CGFloat(k) - .pi / 2
+            let rr: CGFloat = k % 2 == 0 ? r : r * 0.32
             let pt = CGPoint(x: c.x + cos(a) * rr, y: c.y + sin(a) * rr)
             k == 0 ? p.move(to: pt) : p.addLine(to: pt)
         }
@@ -227,7 +227,7 @@ struct SkinMomentView: View {
                 var crystal = Path()
                 let r = CGFloat(4 + n(i, 10) * 7)
                 for k in 0..<6 {
-                    let a = Double.pi / 3 * Double(k)
+                    let a: CGFloat = .pi / 3 * CGFloat(k)
                     crystal.move(to: c); crystal.addLine(to: CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r))
                 }
                 ctx.stroke(crystal, with: .color(Color(hex: "#E8F4FF").opacity(0.85 * env)), lineWidth: 0.9)

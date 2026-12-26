@@ -735,8 +735,8 @@ struct EditIslandView: View {
         } else {
             // No drop point: the first free spot right of the camera on the bar, or under it.
             let cam = CanvasGeometry.camera(state.notchSize, physical: true)!
-            let rightEdge = c.placements.map { $0.frame(customs: customs) }
-                .filter { $0.midY < bar + 2 && $0.minX > 0 }.map(\.maxX).max() ?? cam.maxX
+            let frames: [CGRect] = c.placements.map { $0.frame(customs: customs) }
+            let rightEdge: CGFloat = frames.filter { $0.midY < bar + 2 && $0.minX > 0 }.map(\.maxX).max() ?? cam.maxX
             if s.height <= bar && rightEdge + s.width + CanvasGeometry.itemSpacing < size.width / 2 - 8 {
                 p.x = rightEdge + CanvasGeometry.itemSpacing + s.width / 2
                 p.y = bar / 2

@@ -557,14 +557,15 @@ struct SkinSurface<S: Shape>: View {
                 let o = CGPoint(x: w + 6, y: h + 6)
                 var web = Path()
                 for i in 0...9 {
-                    let a = Double.pi + Double.pi / 2 * Double(i) / 9
+                    let a: CGFloat = .pi + .pi / 2 * CGFloat(i) / 9
                     web.move(to: o); web.addLine(to: CGPoint(x: o.x + cos(a) * w * 0.34, y: o.y + sin(a) * w * 0.34))
                 }
-                for r in stride(from: 22.0, through: Double(w) * 0.30, by: 20) {
+                for r in stride(from: CGFloat(22), through: w * 0.30, by: 20) {
                     for i in 0..<9 {
-                        let a0 = Double.pi + Double.pi / 2 * Double(i) / 9, a1 = Double.pi + Double.pi / 2 * Double(i + 1) / 9
+                        let a0: CGFloat = .pi + .pi / 2 * CGFloat(i) / 9, a1: CGFloat = .pi + .pi / 2 * CGFloat(i + 1) / 9
                         let p0 = CGPoint(x: o.x + cos(a0) * r, y: o.y + sin(a0) * r), p1 = CGPoint(x: o.x + cos(a1) * r, y: o.y + sin(a1) * r)
-                        let mid = CGPoint(x: (p0.x + p1.x) / 2 + (o.x - (p0.x + p1.x) / 2) * 0.08, y: (p0.y + p1.y) / 2 + (o.y - (p0.y + p1.y) / 2) * 0.08)
+                        let mx: CGFloat = (p0.x + p1.x) / 2, my: CGFloat = (p0.y + p1.y) / 2
+                        let mid = CGPoint(x: mx + (o.x - mx) * 0.08, y: my + (o.y - my) * 0.08)
                         web.move(to: p0); web.addQuadCurve(to: p1, control: mid)
                     }
                 }
@@ -619,7 +620,7 @@ struct SkinSurface<S: Shape>: View {
                 for r in [4.0, 7.5] { ctx.stroke(Path(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: r * 2, height: r * 2)), with: .color(skin.accent.opacity(0.85)), lineWidth: 1) }
             case .storm:
                 for i in 0..<10 {
-                    let x = i < 5 ? SkinPatternView.noise(i, 61) * w * 0.3 : w - SkinPatternView.noise(i, 62) * w * 0.3
+                    let x: CGFloat = i < 5 ? CGFloat(SkinPatternView.noise(i, 61)) * w * 0.3 : w - CGFloat(SkinPatternView.noise(i, 62)) * w * 0.3
                     ctx.fill(Path(ellipseIn: CGRect(x: x - 40, y: -18 + SkinPatternView.noise(i, 63) * 14, width: 80, height: 36)),
                              with: .color(.white.opacity(0.05)))
                 }
@@ -631,7 +632,11 @@ struct SkinSurface<S: Shape>: View {
                 var crackle = Path()
                 var x: CGFloat = 0
                 crackle.move(to: CGPoint(x: 0, y: h - 7))
-                while x < w { x += 9; crackle.addLine(to: CGPoint(x: x, y: h - 7 + (SkinPatternView.noise(Int(x), 64) - 0.5) * 6)) }
+                while x < w {
+                    x += 9
+                    let jitter = CGFloat(SkinPatternView.noise(Int(x), 64) - 0.5) * 6
+                    crackle.addLine(to: CGPoint(x: x, y: h - 7 + jitter))
+                }
                 ctx.stroke(crackle, with: .color(skin.accent.opacity(0.35)), lineWidth: 0.8)
             case .signature:
                 // Apple restraint: a soft glow rising under the camera and nothing else.
@@ -655,7 +660,7 @@ struct SkinSurface<S: Shape>: View {
                 var spiral = Path()
                 let c = CGPoint(x: w - 34, y: h - 30)
                 for k in 0...80 {
-                    let a = Double(k) / 80 * .pi * 5, r = 2 + Double(k) / 80 * 22
+                    let a: CGFloat = CGFloat(k) / 80 * .pi * 5, r: CGFloat = 2 + CGFloat(k) / 80 * 22
                     let pt = CGPoint(x: c.x + cos(a) * r, y: c.y + sin(a) * r)
                     k == 0 ? spiral.move(to: pt) : spiral.addLine(to: pt)
                 }
@@ -676,7 +681,8 @@ struct SkinSurface<S: Shape>: View {
                 // Flame tongues of energy rising from the hem, brightest in the middle.
                 for i in 0..<34 {
                     let x = CGFloat(i) / 33 * w
-                    let tall = 8 + SkinPatternView.noise(i, 71) * 18 * (1 - abs(Double(x / w) - 0.5))
+                    let middle: CGFloat = 1 - abs(x / w - 0.5)
+                    let tall: CGFloat = 8 + CGFloat(SkinPatternView.noise(i, 71)) * 18 * middle
                     var tongue = Path()
                     tongue.move(to: CGPoint(x: x - 6, y: h)); tongue.addQuadCurve(to: CGPoint(x: x + 2, y: h - tall), control: CGPoint(x: x - 4, y: h - tall * 0.5))
                     tongue.addQuadCurve(to: CGPoint(x: x + 6, y: h), control: CGPoint(x: x + 5, y: h - tall * 0.4)); tongue.closeSubpath()
