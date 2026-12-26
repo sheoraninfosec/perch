@@ -36,12 +36,25 @@ enum Item: Hashable, Codable {
         switch self {
         case .part(.glance):
             // The Glance strip's width is a setting (Settings › Hover), so it's read live.
-            return CGSize(width: Preferences.shared.glanceWidth, height: 40)
-        case .part(.trackInfo): return CGSize(width: 210, height: 30)
-        case .part(let p): return CGSize(width: PartPlugin.info(for: p, customs: customs).width, height: 22)
+            return CGSize(width: Preferences.shared.glanceWidth, height: baseHeight)
+        case .part(.trackInfo): return CGSize(width: 210, height: baseHeight)
+        case .part(let p): return CGSize(width: PartPlugin.info(for: p, customs: customs).width, height: baseHeight)
         case .tile(.vitals): return VitalsTile.size
         case .tile(.privacy): return PrivacyTile.size
-        case .tile(let t): return CGSize(width: IslandLayout.width(of: t, customs: customs), height: 132)
+        case .tile(let t): return CGSize(width: IslandLayout.width(of: t, customs: customs), height: baseHeight)
+        }
+    }
+
+    /// Unscaled height. Unlike `baseSize`, it never reads `Preferences.shared`, so it's safe to
+    /// use while the preferences themselves are still being set up.
+    var baseHeight: CGFloat {
+        switch self {
+        case .part(.glance): return 40
+        case .part(.trackInfo): return 30
+        case .part: return 22
+        case .tile(.vitals): return VitalsTile.size.height
+        case .tile(.privacy): return PrivacyTile.size.height
+        case .tile: return 132
         }
     }
 
@@ -76,6 +89,12 @@ struct Placement: Identifiable, Codable, Equatable {
         if let w, let h { return CGSize(width: w, height: h) }
         let base = item.baseSize(customs: customs)
         return CGSize(width: base.width * scale, height: base.height * scale)
+    }
+
+    /// The height `size` gives, without its width (see `Item.baseHeight`).
+    var height: CGFloat {
+        if w != nil, let h { return h }
+        return item.baseHeight * scale
     }
 
     var isTile: Bool { if case .tile = item { return true }; return false }
@@ -346,10 +365,11 @@ enum CanvasGeometry {
     static func addingPrivacyLine(to canvas: IslandCanvas, customs: [CustomWidget]) -> IslandCanvas {
         guard !canvas.contains(.part(.privacyLine)) else { return canvas }
         let line = Item.part(.privacyLine)
-        let bottom = canvas.placements.map { $0.frame(customs: customs).maxY }.max() ?? barHeight
+        // Heights only: this runs while Preferences is starting, and widths read Preferences.shared.
+        let bottom = canvas.placements.map { $0.y + $0.height / 2 }.max() ?? barHeight
         var copy = canvas
         copy.placements.append(Placement(item: line, x: 0,
-                                         y: max(bottom, barHeight) + 4 + line.baseSize(customs: customs).height / 2))
+                                         y: max(bottom, barHeight) + 4 + line.baseHeight / 2))
         return copy
     }
 
