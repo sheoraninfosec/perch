@@ -37,8 +37,10 @@ final class UpdateService: ObservableObject {
     private let defaults = UserDefaults.standard
     private var timer: Timer?
 
+    /// Off until switched on in this build: the feed carries the original Perch, and installing
+    /// one of its releases would replace this one and take the Privacy page with it.
     var automatic: Bool {
-        get { defaults.object(forKey: "checkForUpdates") as? Bool ?? true }
+        get { defaults.object(forKey: "checkForUpdates") as? Bool ?? false }
         set { defaults.set(newValue, forKey: "checkForUpdates"); objectWillChange.send() }
     }
 

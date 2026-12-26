@@ -16,6 +16,7 @@ enum Part: Hashable, Codable {
     case muteButton, awakeButton, darkModeButton, lockButton, voiceButton, settingsButton, editButton
     case suggestedApp, glance, lockGlyph, liveActivity, timerButton, deviceBatteries, trackInfo
     case macRings, batteryGauge, volumeGauge, brightnessGauge
+    case privacyLine, privacyMark
     /// AI agents at a glance: working, waiting for you, finished.
     case agents
     case custom(UUID)
@@ -39,7 +40,7 @@ enum Part: Hashable, Codable {
 /// What a part needs before it shows up. Parts with nothing to show step aside, and the
 /// island closes the gap, so it never sits there with an empty slot.
 enum PartRequirement {
-    case always, track, event, brightness, keyboard, suggestion, activity
+    case always, track, event, brightness, keyboard, suggestion, activity, privacy
     /// An agent is working, waiting for you, or has a result you haven't seen.
     case agents
 }
@@ -89,6 +90,8 @@ struct PartPlugin {
         PartPlugin(part: .deviceBatteries, key: "deviceBatteries", name: "Device batteries", symbol: "battery.100", width: 120, group: "Watch", requires: .always),
         PartPlugin(part: .timerButton, key: "timerButton", name: "Timer", symbol: "timer", width: 26, group: "Controls", requires: .always),
         PartPlugin(part: .nextEvent, key: "nextEvent", name: "Next event", symbol: "calendar.badge.clock", width: 110, group: "Glance", requires: .event),
+        PartPlugin(part: .privacyLine, key: "privacyLine", name: "Privacy line", symbol: "hand.raised.fill", width: 260, group: "Privacy", requires: .always),
+        PartPlugin(part: .privacyMark, key: "privacyMark", name: "Privacy mark", symbol: "hand.raised.fill", width: 46, group: "Privacy", requires: .privacy),
     ]
 
     static func key(for part: Part) -> String {

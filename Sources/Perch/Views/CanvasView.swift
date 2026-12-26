@@ -9,13 +9,16 @@ struct LiveContext: Equatable {
     var hasSuggestion = false
     var hasActivity = false
     var hasAgents = false
+    /// The microphone, camera or screen is in use, or a protection went off.
+    var hasPrivacy = false
 
     static func current(prefs: Preferences, media: MediaController, calendar: CalendarService) -> LiveContext {
         LiveContext(showMusic: media.hasTrack && (media.isPlaying || media.pauseLinger || prefs.keepMusicWhenPaused),
                     hasEvent: calendar.accessGranted && !calendar.events.isEmpty,
                     hasSuggestion: prefs.learnFromUsage && UsageStore.shared.suggestion != nil,
                     hasActivity: ActivityCenter.shared.top != nil,
-                    hasAgents: prefs.isOn(.agents) && AgentCenter.shared.isActive)
+                    hasAgents: prefs.isOn(.agents) && AgentCenter.shared.isActive,
+                    hasPrivacy: PrivacyMonitor.shared.notable)
     }
 
     func isVisible(_ item: Item, customs: [CustomWidget]) -> Bool {
@@ -28,6 +31,7 @@ struct LiveContext: Equatable {
         case .keyboard: return KeyboardBacklight.isAvailable
         case .suggestion: return hasSuggestion
         case .activity: return hasActivity
+        case .privacy: return hasPrivacy
         case .agents: return hasAgents
         }
     }
@@ -1144,11 +1148,11 @@ struct EditIslandView: View {
     private var paletteGroups: [(title: String, items: [Item])] {
         func parts(_ list: [Part]) -> [Item] { list.map(Item.part) }
         var groups: [(String, [Item])] = [
-            ("Pages", [.tile(.vitals), .tile(.agents), .tile(.mac), .tile(.today), .tile(.contentDesk)]),
+            ("Pages", [.tile(.vitals), .tile(.privacy), .tile(.agents), .tile(.mac), .tile(.today), .tile(.contentDesk)]),
             ("Smart", [.tile(.smartStack), .tile(.rings)] + parts([.agents, .liveActivity, .glance, .suggestedApp, .lockGlyph])),
             ("Music", [.tile(.media)] + parts([.trackInfo, .artwork, .playPause, .previous, .next, .visualizer, .title])),
             ("System", [.tile(.system), .tile(.network), .tile(.speedTest), .tile(.batteryHealth), .tile(.storage), .tile(.battery)]
-                + parts([.deviceBatteries, .batteryGauge, .battery])),
+                + parts([.privacyLine, .privacyMark, .deviceBatteries, .batteryGauge, .battery])),
             ("Health", [.tile(.health)] + parts([.macRings])),
             ("Time", [.tile(.clock), .tile(.calendar), .tile(.focus), .tile(.meeting)] + parts([.analogClock, .clock, .date, .calendarIcon, .nextEvent])),
             ("Controls", [.tile(.controls)] + parts([.brightnessSlider, .volumeSlider, .keyboardSlider, .timerButton, .muteButton, .awakeButton,
@@ -1260,6 +1264,7 @@ struct EditIslandView: View {
         case .storage: return "Storage"
         case .health: return "Activity"
         case .vitals: return "Vitals"
+        case .privacy: return "Privacy"
         case .mac: return "Your Mac"
         case .today: return "Today"
         case .controls: return "Controls Panel"
@@ -1288,6 +1293,7 @@ struct EditIslandView: View {
         case .storage: return "internaldrive.fill"
         case .health: return "heart.fill"
         case .vitals: return "waveform.path.ecg"
+        case .privacy: return "hand.raised.fill"
         case .mac: return "laptopcomputer"
         case .today: return "sun.max.fill"
         case .controls: return "switch.2"

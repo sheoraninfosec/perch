@@ -416,7 +416,7 @@ struct SettingsView: View {
         } header: {
             Text("Updates")
         } footer: {
-            Footnote("Updates are signed; \(Brand.name) installs only ones it can verify.")
+            Footnote("Updates come from the original \(Brand.name). Installing one replaces this version, including the Privacy page. Updates are signed; \(Brand.name) installs only ones it can verify.")
         }
         Section {
             HStack {
@@ -955,6 +955,19 @@ struct SettingsView: View {
             Text("Show on the island")
         } footer: {
             Footnote("Each appears briefly beside the camera, then folds away. Batteries come straight from AirPods, Beats and Magic accessories.")
+        }
+        Section {
+            Toggle("Privacy page and hover line", isOn: $prefs.privacyPage)
+            .setting("Privacy page and hover line")
+            Toggle("Mark mic, camera and screen use on the closed island", isOn: $prefs.privacyMark)
+            .setting("Mark mic, camera and screen use on the closed island")
+            Toggle("Keep the mark while the screen is shared or recorded", isOn: $prefs.privacyWhileSharing)
+                .disabled(!prefs.privacyMark)
+            .setting("Keep the mark while the screen is shared or recorded")
+        } header: {
+            Text("Privacy")
+        } footer: {
+            Footnote("While you share your screen, people watching can see the mark too. macOS doesn't tell apps who is using the camera or recording the screen, only that someone is. Nothing \(Brand.name) sees here is saved or sent.")
         }
         Section {
             Toggle("Step aside while an app is full screen", isOn: $prefs.quietInFullScreen)

@@ -35,7 +35,7 @@ struct TileView: View {
     /// scale to fit, so nothing is ever cropped or squashed.
     static func adapts(_ tile: Tile) -> Bool {
         switch tile {
-        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .mac, .today, .agents,
+        case .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy, .mac, .today, .agents,
              .clock, .battery, .rings, .media, .shelf,
              .focus, .meeting, .clipboard, .contentDesk: return true
         default: return false
@@ -76,6 +76,7 @@ struct TileView: View {
             case .storage: StorageTile()
             case .health: HealthTile()
             case .vitals: VitalsTile()
+            case .privacy: PrivacyTile()
             case .mac: MacTile()
             case .today: TodayTile()
             case .controls: ControlsPanel()

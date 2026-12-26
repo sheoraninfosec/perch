@@ -39,6 +39,10 @@ struct PartView: View {
                 .help("Open AI Agents")
         case .timerButton:
             TimerButtonPart()
+        case .privacyLine:
+            PrivacyLine()
+        case .privacyMark:
+            PrivacyMark()
         case .deviceBatteries:
             DeviceBatteriesPart()
         case .trackInfo:

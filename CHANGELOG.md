@@ -9,6 +9,13 @@ Notable changes to Perch. Versions follow [Semantic Versioning](https://semver.o
   log, and an AI security story to consider from your local News Radar, leaving out ones you've
   used. Choose the log in Settings › Features. It reads when the page opens and changes nothing.
 
+### Added: Privacy
+- **Privacy page, hover line and mark.** Hovering shows what is using the microphone (by app),
+  camera and screen (on or off). The page adds the Mac's protections: FileVault, firewall,
+  Gatekeeper, system integrity, VPN, DNS and more. The closed island shows an icon while
+  something is in use, also while the screen is shared (Settings › Alerts › Privacy).
+- Automatic update checks are off by default in this fork: the feed carries the original app.
+
 ### Added (25 December)
 - **Send feedback:** one window replaces "Send Feedback…" and "Send Crash Report…" in the Perch
   menu and in Settings. Pick Bug, Glitch or Idea, write what happened, and send it to the feedback

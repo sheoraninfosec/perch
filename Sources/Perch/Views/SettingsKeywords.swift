@@ -10,7 +10,7 @@ extension SettingsView.Pane {
         case .motion: return "animation motion reduce speed unlock lock moment hover style bounce fade page effect transition skin animations"
         case .layout: return "layout edit arrange widgets pages controls panel island widgets custom widget glance linger keep open welcome pack starter packs standard music developer focus minimal your own undo put back"
         case .pointer: return "hover pointer cursor delay timing area zone near reach glance peek trackpad swipe scroll pinch click gesture gestures continuous direction sensitivity"
-        case .alerts: return "notifications charging battery bluetooth airpods focus quiet full screen sharing recording do not disturb"
+        case .alerts: return "notifications charging battery bluetooth airpods focus quiet full screen sharing recording do not disturb privacy microphone camera screen firewall vpn"
         case .live: return "timer pomodoro download airdrop recording live activity"
         case .media: return "music now playing spotify youtube video visualizer volume brightness hud huds"
         case .shelf: return "drop drag files screenshot shelf clipboard copy paste history select multiple remove drops"

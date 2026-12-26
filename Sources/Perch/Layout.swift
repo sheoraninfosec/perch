@@ -3,7 +3,7 @@ import Foundation
 /// Something that can sit in the expanded island: a built-in widget or one the user made.
 enum Tile: Hashable, Codable {
     case media, calendar, clock, battery, shelf, rings, smartStack
-    case system, network, speedTest, batteryHealth, storage, health, vitals
+    case system, network, speedTest, batteryHealth, storage, health, vitals, privacy
     /// Full pages built from the Page Kit: Your Mac (System + Network), Today (Clock + Battery).
     case mac, today
     /// The Controls panel, in modules that follow what you're doing.
@@ -17,7 +17,7 @@ enum Tile: Hashable, Codable {
     case custom(UUID)
 
     static let builtIns: [Tile] = [.media, .calendar, .clock, .battery, .shelf, .rings, .smartStack,
-                                   .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .mac, .today, .agents,
+                                   .system, .network, .speedTest, .batteryHealth, .storage, .health, .vitals, .privacy, .mac, .today, .agents,
                                    .focus, .meeting, .clipboard, .contentDesk]
 
     /// Round-trips through a plain string so tiles can travel through drag and drop.
@@ -37,6 +37,7 @@ enum Tile: Hashable, Codable {
         case .storage: return "storage"
         case .health: return "health"
         case .vitals: return "vitals"
+        case .privacy: return "privacy"
         case .mac: return "mac"
         case .today: return "today"
         case .controls: return "controls"
@@ -65,6 +66,7 @@ enum Tile: Hashable, Codable {
         case "storage": self = .storage
         case "health": self = .health
         case "vitals": self = .vitals
+        case "privacy": self = .privacy
         case "mac": self = .mac
         case "today": self = .today
         case "controlsPanel", "controls": self = .controls
@@ -85,6 +87,7 @@ extension Tile {
     var fixedSize: CGSize? {
         switch self {
         case .vitals: return VitalsTile.size
+        case .privacy: return PrivacyTile.size
         case .mac: return MacTile.size
         case .today: return TodayTile.size
         case .controls: return ControlsPanel.size
@@ -162,6 +165,7 @@ struct IslandLayout: Codable, Equatable {
         case .storage: return 200
         case .health: return 240
         case .vitals: return VitalsTile.size.width
+        case .privacy: return PrivacyTile.size.width
         case .mac: return MacTile.size.width
         case .today: return TodayTile.size.width
         case .controls: return ControlsPanel.size.width

@@ -164,7 +164,15 @@ final class IslandState: ObservableObject {
     /// comes back in full screen. It works normally until you move away with it closed.
     @Published var summoned = false
     /// Stepped aside right now: quiet, not called back, and nothing showing.
-    var steppedAside: Bool { quiet != nil && !summoned && mode == .collapsed && transient == nil && !editing }
+    var steppedAside: Bool { quiet != nil && !summoned && mode == .collapsed && transient == nil && !editing && !privacyOnly }
+    /// The screen is being captured, and the island shows only what's using the microphone,
+    /// camera and screen: that is when it matters most, and nothing personal is on it. An agent's
+    /// card or a page prompt left open from before would show here, so the island stays hidden then.
+    var privacyOnly: Bool {
+        quiet == .sharing && !summoned && (mode == .collapsed || mode == .peek) && transient == nil && !editing
+            && !showsVoice && moment == nil && agentCard == nil && pagePrompt == nil
+            && Preferences.shared.privacyMark && Preferences.shared.privacyWhileSharing
+    }
     /// Alerts that arrived while quiet; summarised when it ends (P1-19).
     var held: [Transient] = []
     /// Which page of `Preferences.design` the expanded island is showing.
@@ -240,6 +248,7 @@ final class IslandState: ObservableObject {
     /// The Hover items, each nudged to the nearest free spot if a resting item that's
     /// showing right now (music controls, say) sits where it was placed.
     func hoverShown(resting: [Placement], prefs: Preferences, live: LiveContext) -> [Placement] {
+        if privacyOnly { return Self.privacyHover.placements }
         var taken = resting
         let bounds = CGRect(x: -screenWidth / 2 + 8, y: 0, width: screenWidth - 16, height: 300)
         return shown(prefs.design.hover, prefs: prefs, live: live).map { p in
@@ -250,9 +259,11 @@ final class IslandState: ObservableObject {
         }
     }
 
+    private static let privacyHover = CanvasGeometry.addingPrivacyLine(to: IslandCanvas(), customs: [])
+
     /// The music Glance's items, when music is playing and it has any.
     func musicGlance(prefs: Preferences, live: LiveContext) -> [Placement]? {
-        guard live.showMusic, !prefs.design.hoverMusic.placements.isEmpty else { return nil }
+        guard !privacyOnly, live.showMusic, !prefs.design.hoverMusic.placements.isEmpty else { return nil }
         let items = shown(prefs.design.hoverMusic, prefs: prefs, live: live)
         if items.isEmpty { return nil }
         // Agents at work stay in sight while you look at the music.
@@ -347,9 +358,10 @@ final class IslandState: ObservableObject {
             }
             return rest
         case .activity:
-            return CGSize(width: max(notchSize.width + 200, 380), height: max(notchSize.height, 32) + 112)
+            return CGSize(width: max(notchSize.width + 200, 380), height: max(notchSize.height, 32) + 112 + (prefs.privacyPage ? Self.activityPrivacyLine : 0))
         case .agents:
-            return AgentStyle.listSize(rows: AgentCenter.shared.ledger.sessions.count, notch: notchSize)
+            let list = AgentStyle.listSize(rows: AgentCenter.shared.ledger.sessions.count, notch: notchSize)
+            return CGSize(width: list.width, height: list.height + (prefs.privacyPage ? Self.activityPrivacyLine : 0))
         case .peek:
             // While music plays, the music Glance; otherwise the resting island plus
             // whatever is arranged on the Hover canvas.
@@ -382,9 +394,12 @@ final class IslandState: ObservableObject {
 
     // MARK: live activities
 
+    /// Room for the privacy line under an opened activity, so hovering always shows it.
+    static let activityPrivacyLine: CGFloat = 24
+
     /// The activity that has taken over the resting island, if any.
     func takeover(prefs: Preferences) -> LiveActivity? {
-        guard prefs.liveActivitiesTakeOver, !editing else { return nil }
+        guard prefs.liveActivitiesTakeOver, !editing, !privacyOnly else { return nil }
         // Placed on the resting island as a part instead? Then it lives there, not here.
         if prefs.design.resting.contains(.part(.liveActivity)) { return nil }
         return ActivityCenter.shared.top
@@ -397,7 +412,9 @@ final class IslandState: ObservableObject {
     /// - Needing you still opens a card over everything, unless it's a quiet time.
     func agentsTakeOver(prefs: Preferences, live: LiveContext, resting: IslandCanvas? = nil) -> Bool {
         let resting = resting ?? prefs.design.resting
-        guard live.hasAgents, !editing, !resting.contains(.part(.agents)) else { return false }
+        guard live.hasAgents, !editing, !privacyOnly, !resting.contains(.part(.agents)) else { return false }
+        // With the privacy mark showing, agents share the island as a badge, so neither hides the other.
+        if showsPrivacyMark(prefs: prefs, live: live) { return false }
         return shown(resting, prefs: prefs, live: live).isEmpty && takeover(prefs: prefs) == nil
     }
 
@@ -405,9 +422,26 @@ final class IslandState: ObservableObject {
     static let agentsBadgeID = UUID(uuidString: "A6E17500-0000-4000-8000-000000000001")!
 
     /// The resting island's items, plus the agents badge when agents are active beside
-    /// something else.
+    /// something else, and the privacy mark when something is in use.
     func restingShown(prefs: Preferences, live: LiveContext, resting: IslandCanvas? = nil) -> [Placement] {
         let resting = resting ?? prefs.design.resting
+        guard showsPrivacyMark(prefs: prefs, live: live) else {
+            return privacyOnly ? [] : restingWithAgents(resting, prefs: prefs, live: live)
+        }
+        func marked(_ items: [Placement]) -> [Placement] {
+            CanvasGeometry.addingPrivacyMark(to: items, notch: notchSize, physical: hasPhysicalNotch, customs: prefs.customWidgets)
+        }
+        if privacyOnly { return marked([]) }
+        let items = restingWithAgents(resting, prefs: prefs, live: live)
+        guard items.isEmpty, live.hasAgents, !editing else { return marked(items) }
+        // Agents alone would take both wings; beside the mark they become the badge.
+        let mark = marked([])
+        return mark + [agentsBadge(beside: mark, prefs: prefs)]
+    }
+
+    private func showsPrivacyMark(prefs: Preferences, live: LiveContext) -> Bool { prefs.privacyMark && live.hasPrivacy }
+
+    private func restingWithAgents(_ resting: IslandCanvas, prefs: Preferences, live: LiveContext) -> [Placement] {
         let items = shown(resting, prefs: prefs, live: live)
         guard live.hasAgents, !editing, !items.isEmpty, !resting.contains(.part(.agents)) else { return items }
         if live.showMusic, let music = musicWithAgents(items, prefs: prefs) { return music }

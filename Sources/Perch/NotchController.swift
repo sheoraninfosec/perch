@@ -72,12 +72,14 @@ final class NotchController: NSObject {
         observeUpdates()
         quietWatch.onChange = { [weak self] in self?.applyQuiet() }
         quietWatch.onTick = { [weak self] in
+            PrivacyMonitor.shared.tick()   // the same check, so it shares this timer
             guard let self else { return }
             // Catches a missed unlock signal (at most a few seconds late), whatever the sharing setting.
             if ClickThrough.needsLockReconcile(isScreenLocked: self.isScreenLocked,
                                                lockShown: self.islands.contains { $0.lock?.isShown == true }) { self.reconcileLock() }
         }
         quietWatch.start()
+        PrivacyMonitor.shared.start()
         ClipboardStore.shared.start()
         startAgents()
         applyQuiet()
@@ -96,6 +98,7 @@ final class NotchController: NSObject {
         feedbackDelivery.removeSessionWork()
         AgentCenter.shared.stop()
         quietWatch.stop()
+        PrivacyMonitor.shared.stop()
         keyTap.stop()
         powerService.stop()
         deviceService.stop()
@@ -286,6 +289,9 @@ final class NotchController: NSObject {
             "brightnessHUD": ("Brightness HUD", onOff(prefs.replaceBrightnessHUD)),
             "batteryAlerts": ("Battery alerts", onOff(prefs.batteryAlerts)),
             "bluetoothAlerts": ("Bluetooth alerts", onOff(prefs.bluetoothAlerts)),
+            "privacyPage": ("Privacy page", onOff(prefs.privacyPage)),
+            "privacyMark": ("Privacy mark", onOff(prefs.privacyMark)),
+            "privacyWhileSharing": ("Mark while sharing", onOff(prefs.privacyWhileSharing)),
             "focusAlerts": ("Focus alerts", onOff(prefs.focusAlerts)),
             "idle": ("Unlock animation", onOff(prefs.idlePresence)),
             "lockMoment": ("Lock animation", onOff(prefs.lockMoment)),
@@ -1140,7 +1146,11 @@ final class NotchController: NSObject {
     func gesture(_ kind: GestureKind, on island: Island?) {
         // A stepped-aside island ignores hovers and gestures; keys and voice still work.
         // Unless you've called it back by reaching for the top edge.
-        if let state = (island ?? activeIsland)?.state, state.quiet != nil, !state.summoned { return }
+        if let state = (island ?? activeIsland)?.state, state.quiet != nil, !state.summoned {
+            // Showing only the privacy mark: resting on it still says what's in use, nothing more.
+            if state.privacyOnly, kind == .hover { perform(.peek, on: island ?? activeIsland, source: kind.rawValue) }
+            return
+        }
         // A folded wait card comes back when the island is hovered or clicked.
         if kind == .hover || kind == .click, prefs.isOn(.agents), let state = (island ?? activeIsland)?.state, !state.editing,
            state.unfoldWait(byHover: kind == .hover,
@@ -1279,6 +1289,9 @@ final class NotchController: NSObject {
             lockWithMoment(); return "Locking."
         case .voiceCommand:
             voice.toggle()
+        case .showPrivacy:
+            // Removed or hidden in Edit Island? Then it offers to put the page back.
+            if let state { goToPage(.privacy, on: state) }
         case .editIsland:
             editIsland()
         case .openSettings:

@@ -44,6 +44,17 @@ enum Item: Hashable, Codable {
         }
     }
 
+    /// Unscaled height, the same one `baseSize` gives. It never reads `Preferences.shared`, so it's
+    /// safe to use while the preferences themselves are still being set up.
+    var baseHeight: CGFloat {
+        switch self {
+        case .part(.glance): return 40
+        case .part(.trackInfo): return 30
+        case .part: return 22
+        case .tile(let t): return t.fixedSize?.height ?? 132
+        }
+    }
+
     /// How small and large a widget may be resized to.
     static let tileWidths: ClosedRange<CGFloat> = 96...620
     static let tileHeights: ClosedRange<CGFloat> = 72...232
@@ -75,6 +86,12 @@ struct Placement: Identifiable, Codable, Equatable {
         if let w, let h { return CGSize(width: w, height: h) }
         let base = item.baseSize(customs: customs)
         return CGSize(width: base.width * scale, height: base.height * scale)
+    }
+
+    /// The height `size` gives, without its width (see `Item.baseHeight`).
+    var height: CGFloat {
+        if w != nil, let h { return h }
+        return item.baseHeight * scale
     }
 
     var isTile: Bool { if case .tile = item { return true }; return false }
@@ -360,6 +377,42 @@ enum CanvasGeometry {
         return IslandCanvas(placements: [Placement(item: .tile(tile), x: 0, y: barHeight + 6 + size.height / 2,
                                                    w: size.width, h: size.height)])
     }
+
+    /// The Privacy page, laid out like Vitals.
+    static func privacyPage() -> IslandCanvas { fullPage(.privacy) }
+
+    /// `canvas` with the privacy line centred under everything already on it.
+    static func addingPrivacyLine(to canvas: IslandCanvas, customs: [CustomWidget]) -> IslandCanvas {
+        guard !canvas.contains(.part(.privacyLine)) else { return canvas }
+        let line = Item.part(.privacyLine)
+        // Heights only: this runs while Preferences is starting, and widths read Preferences.shared.
+        let bottom = canvas.placements.map { $0.y + $0.height / 2 }.max() ?? barHeight
+        var copy = canvas
+        copy.placements.append(Placement(item: line, x: 0,
+                                         y: max(bottom, barHeight) + 4 + line.baseHeight / 2))
+        return copy
+    }
+
+    /// The resting items plus the privacy mark, just outside whatever is on the right wing.
+    /// Worked out live rather than stored in the layout: its place depends on what else is
+    /// showing, and a fixed one would hold the island wide open around a gap.
+    static func addingPrivacyMark(to items: [Placement], notch: CGSize, physical: Bool, customs: [CustomWidget]) -> [Placement] {
+        let mark = Item.part(.privacyMark)
+        guard !items.contains(where: { $0.item == mark }) else { return items }
+        let width = mark.baseSize(customs: customs).width
+        let y = bar(notch) / 2
+        if items.isEmpty, !physical {
+            // Without a notch the bare island shows the time; keep it beside the mark.
+            return [Placement(id: clockID, item: .part(.clock), x: -27, y: y),
+                    Placement(id: markID, item: mark, x: 29, y: y)]
+        }
+        let start = physical ? notch.width / 2 + cameraClearance + 4 : 0
+        let edge = items.map { $0.frame(customs: customs) }.filter { $0.minY < bar(notch) }.map(\.maxX).max() ?? start
+        return items + [Placement(id: markID, item: mark, x: max(edge + itemSpacing, start) + width / 2, y: y)]
+    }
+    // Fixed, so the mark stays the same view while the island redraws around it.
+    private static let markID = UUID()
+    private static let clockID = UUID()
 
     /// The page refresh: a page holding just System and Network becomes Your Mac; one holding
     /// just Clock and Battery Health (with any of the Timer, Keep Awake and Lock buttons, which
