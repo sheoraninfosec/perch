@@ -175,10 +175,16 @@ enum PrivacyParse {
     }
 
     /// `launchctl print-disabled system`: `"com.openssh.sshd" => disabled` (older: `=> true`,
-    /// meaning disabled). A service that isn't listed was never switched, so it isn't guessed.
-    static func service(_ label: String, in out: String?) -> PrivacyFinding {
-        guard let line = out?.split(separator: "\n").first(where: { $0.contains("\"\(label)\"") }),
-              let value = line.components(separatedBy: "=>").last?.trimmingCharacters(in: .whitespaces) else { return .unknown }
+    /// meaning disabled). A service that isn't listed was never switched, so what counts then is
+    /// whether it's loaded: `loaded` is the answer of `launchctl print system/<label>`.
+    static func service(_ label: String, in out: String?, loaded: @autoclosure () -> String? = nil) -> PrivacyFinding {
+        guard let out, out.contains("disabled services") else { return .unknown }
+        guard let line = out.split(separator: "\n").first(where: { $0.contains("\"\(label)\"") }) else {
+            guard let answer = loaded() else { return .unknown }
+            if answer.contains("Could not find service \"\(label)\"") { return .good("Off") }
+            return answer.hasPrefix("system/\(label) = {") ? .attention("On") : .unknown
+        }
+        let value = line.components(separatedBy: "=>").last?.trimmingCharacters(in: .whitespaces)
         switch value {
         case "disabled", "true": return .good("Off")
         case "enabled", "false": return .attention("On")

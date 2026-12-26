@@ -52,6 +52,32 @@ struct PrivacyParseTests {
         #expect(PrivacyParse.service("com.apple.smbd", in: out) == .unknown)
     }
 
+    @Test func unlistedServicesGoByWhetherTheyAreLoaded() {
+        let ssh = "com.openssh.sshd"
+        let unlisted = "\tdisabled services = {\n\t\t\"com.apple.ftpd\" => disabled\n\t}"
+        let running = "system/com.openssh.sshd = {\n\tactive count = 1\n}"
+        let missing = "Bad request.\nCould not find service \"com.openssh.sshd\" in domain for system\n"
+        #expect(PrivacyParse.service(ssh, in: unlisted, loaded: running) == .attention("On"))
+        #expect(PrivacyParse.service(ssh, in: unlisted, loaded: missing) == .good("Off"))
+        for odd in [nil, "", "something new", "Bad request.\n", "Could not find service \"other\" in domain for system",
+                    "system/other = {\n}"] as [String?] {
+            #expect(PrivacyParse.service(ssh, in: unlisted, loaded: odd) == .unknown)
+        }
+    }
+
+    @Test func aListedServiceWinsOverWhetherItIsLoaded() {
+        let ssh = "com.openssh.sshd"
+        let running = "system/com.openssh.sshd = {\n}"
+        let missing = "Could not find service \"com.openssh.sshd\" in domain for system"
+        func listed(_ value: String) -> String { "\tdisabled services = {\n\t\t\"com.openssh.sshd\" => \(value)\n\t}" }
+        #expect(PrivacyParse.service(ssh, in: listed("disabled"), loaded: running) == .good("Off"))
+        #expect(PrivacyParse.service(ssh, in: listed("enabled"), loaded: missing) == .attention("On"))
+        #expect(PrivacyParse.service(ssh, in: listed("maybe"), loaded: missing) == .unknown)
+        // Without a readable list there's no saying the service is unlisted.
+        #expect(PrivacyParse.service(ssh, in: nil, loaded: missing) == .unknown)
+        #expect(PrivacyParse.service(ssh, in: "something new", loaded: missing) == .unknown)
+    }
+
     @Test func networkExtensionsOnlyCountsRunningNetworkOnes() {
         let out = """
         3 extension(s)

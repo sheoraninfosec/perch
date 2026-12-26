@@ -189,7 +189,7 @@ final class PrivacyMonitor: ObservableObject {
         return Array(ids.prefix(Int(size) / MemoryLayout<AudioObjectID>.size))
     }
 
-    private static func audioValue<T>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
+    private static func audioValue<T: BitwiseCopyable>(_ object: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T) -> T? {
         var address = audioAddress(selector)
         var value = initial
         var size = UInt32(MemoryLayout<T>.size)
@@ -270,8 +270,10 @@ final class PrivacyMonitor: ObservableObject {
             found[.gatekeeper] = PrivacyParse.gatekeeper(Self.run("/usr/sbin/spctl", ["--status"]))
             found[.integrity] = PrivacyParse.integrity(Self.run("/usr/bin/csrutil", ["status"]))
             found[.networkExtension] = PrivacyParse.networkExtensions(Self.run("/usr/bin/systemextensionsctl", ["list"]))
-            found[.remoteLogin] = PrivacyParse.service("com.openssh.sshd", in: services)
-            found[.screenSharing] = PrivacyParse.service("com.apple.screensharing", in: services)
+            for (check, label) in [(PrivacyCheck.remoteLogin, "com.openssh.sshd"), (.screenSharing, "com.apple.screensharing")] {
+                found[check] = PrivacyParse.service(label, in: services,
+                                                    loaded: Self.run("/bin/launchctl", ["print", "system/\(label)"]))
+            }
             found[.siri] = PrivacyParse.choice(Self.preference("Assistant Enabled", in: "com.apple.assistant.support"))
             found[.ads] = PrivacyParse.choice(Self.preference("allowApplePersonalizedAdvertising", in: "com.apple.AdLib"))
             DispatchQueue.main.async { [self] in apply(found) }
